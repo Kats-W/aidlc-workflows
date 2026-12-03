@@ -9,7 +9,22 @@ import { join } from 'node:path';
 const EXPECTED = 'nodejs24.x';
 const outDir = process.argv[2] ?? 'cdk.out';
 
-const templates = readdirSync(outDir).filter((f) => f.endsWith('.template.json'));
+// Walk the assembly recursively: Stages put their stacks in nested
+// assembly-* directories. Asset staging directories hold no templates.
+function findTemplates(dir) {
+  const found = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (!entry.name.startsWith('asset.')) found.push(...findTemplates(full));
+    } else if (entry.name.endsWith('.template.json')) {
+      found.push(full);
+    }
+  }
+  return found;
+}
+
+const templates = findTemplates(outDir);
 if (templates.length === 0) {
   console.error(`No *.template.json found in ${outDir}; run cdk synth first.`);
   process.exit(2);
@@ -18,15 +33,17 @@ if (templates.length === 0) {
 const bad = [];
 let nodeCount = 0;
 for (const file of templates) {
-  const tpl = JSON.parse(readFileSync(join(outDir, file), 'utf8'));
+  const tpl = JSON.parse(readFileSync(file, 'utf8'));
   for (const [id, res] of Object.entries(tpl.Resources ?? {})) {
-    // Custom resource providers synthesize as AWS::Lambda::Function too, but
-    // CustomResourceProvider emits a raw CfnResource of that type: same check.
+    // CustomResourceProvider emits a raw CfnResource of this type: same check.
     if (res.Type !== 'AWS::Lambda::Function') continue;
-    const runtime = res.Properties?.Runtime;
-    if (typeof runtime !== 'string' || !runtime.startsWith('nodejs')) continue;
+    // Runtime may be an intrinsic such as Fn::If: check every Node runtime
+    // literal inside it, not only plain strings. (Values held elsewhere, e.g.
+    // Mappings behind Fn::FindInMap, are not followed.)
+    const runtimes = JSON.stringify(res.Properties?.Runtime ?? '').match(/nodejs[0-9]+\.x/g) ?? [];
+    if (runtimes.length === 0) continue;
     nodeCount += 1;
-    if (runtime !== EXPECTED) bad.push(`${file} ${id}: ${runtime}`);
+    for (const r of runtimes) if (r !== EXPECTED) bad.push(`${file} ${id}: ${r}`);
   }
 }
 
