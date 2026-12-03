@@ -5,6 +5,9 @@
   "bin": {
     "app": "bin/app.ts"
   },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "build": "tsc",
     "watch": "tsc -w",
@@ -12,19 +15,20 @@
     "cdk": "cdk",
     "synth": "cdk synth",
     "deploy:dev": "cdk deploy --context env=dev --require-approval never",
-    "diff": "cdk diff"
+    "diff": "cdk diff",
+    "check:runtimes": "node scripts/check-lambda-runtimes.mjs"
   },
   "dependencies": {
-    "aws-cdk-lib": "^2.150.0",
+    "aws-cdk-lib": "^2.278.0",
     "constructs": "^10.0.0"
   },
   "devDependencies": {
-    "typescript": "~5.5.0",
-    "@types/node": "^20.0.0",
-    "ts-node": "^10.9.0",
-    "aws-cdk": "^2.150.0",
-    "jest": "^29.0.0",
     "@types/jest": "^29.0.0",
-    "ts-jest": "^29.0.0"
+    "@types/node": "^24.19.4",
+    "aws-cdk": "^2.1149.0",
+    "jest": "^29.0.0",
+    "ts-jest": "^29.0.0",
+    "ts-node": "^10.9.0",
+    "typescript": "~5.5.0"
   }
 }
