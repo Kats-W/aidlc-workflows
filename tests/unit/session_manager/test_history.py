@@ -77,7 +77,13 @@ async def test_save_summary_sk_format(history_table) -> None:  # type: ignore[no
     assert item["sk"] == "SUMMARY#contact-42"
 
 
-@settings(max_examples=25, suppress_health_check=[HealthCheck.function_scoped_fixture])
+# deadline=None: each example round-trips through moto's DynamoDB, whose
+# latency depends on the runner's load, not on the code under test.
+@settings(
+    max_examples=25,
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
 @given(secs=st.integers(min_value=0, max_value=5))
 async def test_ttl_is_now_plus_90_days(history_table, secs: int) -> None:  # type: ignore[no-untyped-def]
     repo = HistoryRepository(table=history_table)
