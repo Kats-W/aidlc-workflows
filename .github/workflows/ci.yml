@@ -35,7 +35,7 @@ jobs:
       - uses: astral-sh/setup-uv@v3
         with:
           python-version: '3.12'
-      - run: uv sync --all-extras
+      - run: uv sync --all-extras --locked
       - run: uv run ruff check .
       - run: uv run mypy src tests
       - run: uv run pytest tests/unit --cov=src --cov-report=xml -v
@@ -80,17 +80,26 @@ jobs:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ap-northeast-1
       - run: npm ci
+      - uses: astral-sh/setup-uv@v3
+        with:
+          python-version: '3.12'
+      # Layer = the runtime deps pinned in uv.lock, i.e. exactly what Python CI
+      # tested. Python 3.12 Lambda runs on Amazon Linux 2023 (glibc 2.34):
+      # accept manylinux_2_28 wheels (numpy >= 2.3 ships only these) and
+      # manylinux2014 wheels (e.g. pydantic-core); pip does not fall back from
+      # one --platform tag to older compatible ones on its own.
       - name: Build Python deps Lambda layer
         run: |
+          uv export --locked --no-dev --no-emit-project --no-hashes \
+            --format requirements-txt -o "$RUNNER_TEMP/layer-requirements.txt"
           pip install \
-            boto3 aioboto3 "aws-lambda-powertools>=2.0" httpx \
-            beautifulsoup4 numpy msgpack \
-            fastapi uvicorn \
+            -r "$RUNNER_TEMP/layer-requirements.txt" \
             -t ./lambda-layer/python \
+            --platform manylinux_2_28_x86_64 \
             --platform manylinux2014_x86_64 \
+            --implementation cp \
             --python-version 3.12 \
-            --only-binary=:all: \
-            --upgrade
+            --only-binary=:all:
       - run: npx cdk bootstrap --context env=dev
       - name: Resolve existing Connect instance
         run: |

@@ -603,7 +603,7 @@ export class SharedInfraStack extends cdk.Stack {
       layerVersionName: `${prefix}-python-deps`,
       code: lambda.Code.fromAsset('./lambda-layer'),
       compatibleRuntimes: [lambda.Runtime.PYTHON_3_12],
-      description: 'boto3, aioboto3, aws-lambda-powertools, httpx, beautifulsoup4, numpy, msgpack',
+      description: 'boto3, aws-lambda-powertools, httpx, beautifulsoup4, numpy, msgpack',
     });
 
     // -----------------------------------------------------------------------

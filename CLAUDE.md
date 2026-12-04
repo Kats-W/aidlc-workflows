@@ -74,9 +74,9 @@ au じぶん銀行 AI エージェント — Amazon Connect ベースの日本�
 ### Lambda Layer
 
 全 Lambda は `SharedInfra` で定義した `PythonDepsLayer` を使用する。
-依存パッケージ: `boto3`, `aioboto3`, `aws-lambda-powertools`, `httpx`, `beautifulsoup4`, `numpy`, `msgpack`
+依存パッケージ: `boto3`, `aws-lambda-powertools`, `httpx`, `beautifulsoup4`, `numpy`, `msgpack`
 
-CI `cdk-deploy-dev` ジョブで `pip install --platform manylinux2014_x86_64` によりビルドされる。
+CI `cdk-deploy-dev` ジョブで、`uv.lock` から書き出した固定版を `pip install --platform manylinux_2_28_x86_64 --platform manylinux2014_x86_64` で入れてビルドする（Python 3.12 は Amazon Linux 2023・glibc 2.34）。
 
 ### Connect コンタクトフロー設計原則
 
