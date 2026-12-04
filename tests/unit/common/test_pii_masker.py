@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from botocore.exceptions import ClientError
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from src.common.errors import ComprehendError
@@ -74,6 +74,9 @@ async def test_mask_wraps_client_error() -> None:
         await masker.mask("some text", lang="en")
 
 
+# deadline=None: the property itself held over 3000 examples; the 200ms
+# per-example deadline only tripped when other test runs loaded the machine.
+@settings(deadline=None)
 @given(
     prefix=st.text(alphabet="abcdefg ", max_size=20),
     pii=st.text(alphabet="XYZ0123456789", min_size=1, max_size=12),
