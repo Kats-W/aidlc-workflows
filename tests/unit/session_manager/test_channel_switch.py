@@ -191,7 +191,13 @@ async def test_handler_missing_contact_id_raises(history_table) -> None:  # type
 # --------------------------------------------------------------------------- #
 # Property-based: summarize always contains each turn's text
 # --------------------------------------------------------------------------- #
-@settings(max_examples=25, suppress_health_check=[HealthCheck.function_scoped_fixture])
+# deadline=None: each example round-trips through moto's DynamoDB, whose
+# latency depends on the runner's load, not on the code under test.
+@settings(
+    max_examples=25,
+    deadline=None,
+    suppress_health_check=[HealthCheck.function_scoped_fixture],
+)
 @given(
     texts=st.lists(
         st.text(
