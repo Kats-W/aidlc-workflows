@@ -57,6 +57,75 @@ body {
   line-height: 1.5;
 }
 
+.escalate {
+  margin-left: auto;
+  padding: 6px 12px;
+  background: #fff;
+  color: var(--brand);
+  border: 1px solid var(--brand);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.escalate:hover:not(:disabled) {
+  background: var(--brand);
+  color: #fff;
+}
+
+.escalate:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.human-banner {
+  background: #eef6ff;
+  color: #1d4ed8;
+  border-bottom: 1px solid #bfdbfe;
+  padding: 8px 16px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.system-note {
+  align-self: center;
+  color: var(--muted);
+  font-size: 12px;
+  background: #eceef1;
+  border-radius: 999px;
+  padding: 5px 14px;
+  max-width: 90%;
+  text-align: center;
+}
+
+/* Multi-line system messages (e.g. the AI-to-agent hand-off summary). */
+.system-note.multiline {
+  white-space: pre-wrap;
+  text-align: left;
+  border-radius: 10px;
+  line-height: 1.6;
+}
+
+.system-note.error {
+  color: #b91c1c;
+  background: #fff5f5;
+}
+
+.bubble.agent {
+  background: #eef6ff;
+  border: 1px solid #bfdbfe;
+  border-bottom-left-radius: 4px;
+}
+
+.agent-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: #1d4ed8;
+  margin-bottom: 3px;
+}
+
 .messages {
   flex: 1;
   overflow-y: auto;

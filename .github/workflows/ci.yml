@@ -58,10 +58,27 @@ jobs:
       - name: Check Lambda Node.js runtimes
         run: npm run check:runtimes
 
+  chat-ui-ci:
+    name: Chat UI CI
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: chat-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
   cdk-deploy-dev:
     name: CDK Deploy (dev)
     runs-on: ubuntu-latest
-    needs: [python-ci, cdk-ci]
+    needs: [python-ci, cdk-ci, chat-ui-ci]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     permissions:
       id-token: write

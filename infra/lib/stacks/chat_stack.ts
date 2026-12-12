@@ -6,6 +6,7 @@ import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as kms from 'aws-cdk-lib/aws-kms';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
+import * as connect from 'aws-cdk-lib/aws-connect';
 
 /**
  * Props for {@link ChatStack}.
@@ -50,6 +51,7 @@ export class ChatStack extends cdk.Stack {
     const cmkArn = p(`${base}/kms/cmk-arn`);
     const permBoundaryArn = p(`${base}/iam/lambda-permission-boundary-arn`);
     const pythonDepsLayerArn = p(`${base}/lambda/python-deps-layer-arn`);
+    const connectInstanceArn = p(`${base}/connect/instance-arn`);
 
     const cmk = kms.Key.fromKeyArn(this, 'SharedCmk', cmkArn);
     const permissionBoundary = iam.ManagedPolicy.fromManagedPolicyArn(
@@ -87,6 +89,126 @@ export class ChatStack extends cdk.Stack {
     const demoKeyRef = `{{resolve:secretsmanager:${prefix}-chat-demo-key:SecretString:::}}`;
 
     // -----------------------------------------------------------------------
+    // 2b. Chat escalation contact flow (Phase 4, Q9): greets the chat customer
+    //     and transfers them to the human escalation queue. Started by the
+    //     chat API via connect:StartChatContact when the customer asks for a
+    //     human (e.g. cannot use net banking). Action types mirror the proven
+    //     voice-flow escalation tail (MessageParticipant →
+    //     UpdateContactTargetQueue → TransferContactToQueue → Disconnect);
+    //     the queue ARN is injected with the same CfnParameter + Fn::Sub
+    //     pattern as OmnichannelStack (SSM dynamic refs don't resolve inside
+    //     JSON strings).
+    // -----------------------------------------------------------------------
+    const escalationQueueArnForFlow = new cdk.CfnParameter(this, 'EscalationQueueArnForFlow', {
+      type: 'AWS::SSM::Parameter::Value<String>',
+      default: `${base}/connect/escalation-queue-arn`,
+      description: 'Escalation queue ARN resolved from SSM for the chat escalation flow',
+    });
+
+    // Flow: Welcome(001) → Handoff summary(005) → SetQueue(002) → Transfer(003)
+    //       → Disconnect(004)
+    // 005 shows the AI chat summary (contact attribute handoffSummary, set by
+    // POST /escalate) as a chat message, so the agent who accepts the chat sees
+    // what the customer already asked. It is a bare attribute reference, like
+    // the voice flow's proven '$.External.answer'; the label is in the value.
+    const chatEscalationFlowTemplate = JSON.stringify({
+      Version: '2019-10-30',
+      StartAction: 'ccb00001-0000-0000-0000-000000000001',
+      Metadata: {
+        entryPointPosition: { x: 14.4, y: 14.4 },
+        Annotations: [],
+        ActionMetadata: {
+          'ccb00001-0000-0000-0000-000000000001': { position: { x: 75, y: 20 } },
+          'ccb00001-0000-0000-0000-000000000002': { position: { x: 300, y: 20 } },
+          'ccb00001-0000-0000-0000-000000000003': { position: { x: 530, y: 20 } },
+          'ccb00001-0000-0000-0000-000000000004': { position: { x: 760, y: 20 } },
+          'ccb00001-0000-0000-0000-000000000005': { position: { x: 190, y: 160 } },
+        },
+      },
+      Actions: [
+        {
+          // 001: Greet the customer while they wait for an agent.
+          Identifier: 'ccb00001-0000-0000-0000-000000000001',
+          Type: 'MessageParticipant',
+          Parameters: {
+            Text: 'オペレーターにおつなぎしています。そのままお待ちください。',
+          },
+          Transitions: {
+            NextAction: 'ccb00001-0000-0000-0000-000000000005',
+            Errors: [
+              { NextAction: 'ccb00001-0000-0000-0000-000000000005', ErrorType: 'NoMatchingError' },
+            ],
+          },
+        },
+        {
+          // 005: Hand-off summary for the agent (and, transparently, the customer).
+          Identifier: 'ccb00001-0000-0000-0000-000000000005',
+          Type: 'MessageParticipant',
+          Parameters: {
+            Text: '$.Attributes.handoffSummary',
+          },
+          Transitions: {
+            NextAction: 'ccb00001-0000-0000-0000-000000000002',
+            Errors: [
+              { NextAction: 'ccb00001-0000-0000-0000-000000000002', ErrorType: 'NoMatchingError' },
+            ],
+          },
+        },
+        {
+          // 002: Route to the human escalation queue.
+          Identifier: 'ccb00001-0000-0000-0000-000000000002',
+          Type: 'UpdateContactTargetQueue',
+          Parameters: {
+            QueueId: '${EscalationQueueArn}',
+          },
+          Transitions: {
+            NextAction: 'ccb00001-0000-0000-0000-000000000003',
+            Errors: [
+              { NextAction: 'ccb00001-0000-0000-0000-000000000004', ErrorType: 'NoMatchingError' },
+            ],
+          },
+        },
+        {
+          Identifier: 'ccb00001-0000-0000-0000-000000000003',
+          Type: 'TransferContactToQueue',
+          Parameters: {},
+          Transitions: {
+            NextAction: 'ccb00001-0000-0000-0000-000000000004',
+            Errors: [
+              { NextAction: 'ccb00001-0000-0000-0000-000000000004', ErrorType: 'NoMatchingError' },
+              { NextAction: 'ccb00001-0000-0000-0000-000000000004', ErrorType: 'QueueAtCapacity' },
+            ],
+          },
+        },
+        {
+          Identifier: 'ccb00001-0000-0000-0000-000000000004',
+          Type: 'DisconnectParticipant',
+          Parameters: {},
+          Transitions: {},
+        },
+      ],
+    });
+
+    const chatEscalationFlow = new connect.CfnContactFlow(this, 'ChatEscalationFlow', {
+      instanceArn: connectInstanceArn,
+      name: `${prefix}-chat-escalation`,
+      type: 'CONTACT_FLOW',
+      description: 'Chat escalation flow: transfer web-chat customers to the human queue',
+      content: cdk.Fn.sub(chatEscalationFlowTemplate, {
+        EscalationQueueArn: escalationQueueArnForFlow.valueAsString,
+      }),
+    });
+
+    // StartChatContact wants bare IDs (the last ARN path segment), not ARNs.
+    // instance ARN:      arn:aws:connect:<r>:<a>:instance/<instanceId>
+    // contact flow ARN:  arn:aws:connect:<r>:<a>:instance/<instanceId>/contact-flow/<flowId>
+    const connectInstanceId = cdk.Fn.select(1, cdk.Fn.split('/', connectInstanceArn));
+    const chatEscalationFlowId = cdk.Fn.select(
+      3,
+      cdk.Fn.split('/', chatEscalationFlow.attrContactFlowArn),
+    );
+
+    // -----------------------------------------------------------------------
     // 3. ChatApiLambda (FastAPI + Lambda Web Adapter, response streaming).
     //    Like RagHandler it loads the ~877 MB vector cache on cold start, so it
     //    gets the same generous memory/ephemeral sizing. The LWA serves uvicorn
@@ -119,6 +241,10 @@ export class ChatStack extends cdk.Stack {
         // App configuration.
         DEMO_API_KEY: demoKeyRef,
         CHAT_CORS_ORIGINS: '*',
+        // Human escalation (POST /escalate → connect:StartChatContact,
+        // POST /escalate/cancel → connect:StopContact).
+        CONNECT_INSTANCE_ID: connectInstanceId,
+        CHAT_ESCALATION_FLOW_ID: chatEscalationFlowId,
       },
       logRetention: logs.RetentionDays.THREE_MONTHS,
     });
@@ -181,6 +307,31 @@ export class ChatStack extends cdk.Stack {
         resources: ['*'],
       }),
     );
+    // Human escalation: StartChatContact requires the instance, the flow, and
+    // the contact/* pattern (AWS resource-level policy example for chat).
+    chatRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'ConnectStartChatEscalation',
+        effect: iam.Effect.ALLOW,
+        actions: ['connect:StartChatContact'],
+        resources: [
+          connectInstanceArn,
+          chatEscalationFlow.attrContactFlowArn,
+          `${connectInstanceArn}/contact/*`,
+        ],
+      }),
+    );
+    // POST /escalate/cancel stops a hand-off chat the browser could not join,
+    // after reading its attributes to check the caller started it.
+    // (These actions must also be allowed by the shared permission boundary.)
+    chatRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'ConnectStopChatEscalation',
+        effect: iam.Effect.ALLOW,
+        actions: ['connect:GetContactAttributes', 'connect:StopContact'],
+        resources: [`${connectInstanceArn}/contact/*`],
+      }),
+    );
     cmk.grantEncryptDecrypt(chatRole);
 
     // -----------------------------------------------------------------------
@@ -201,6 +352,9 @@ export class ChatStack extends cdk.Stack {
     // -----------------------------------------------------------------------
     new cdk.CfnOutput(this, 'ChatApiUrl', { value: fnUrl.url });
     new cdk.CfnOutput(this, 'ChatDemoKeySecretArn', { value: demoKey.secretArn });
+    new cdk.CfnOutput(this, 'ChatEscalationFlowArn', {
+      value: chatEscalationFlow.attrContactFlowArn,
+    });
     new ssm.StringParameter(this, 'PChatApiUrl', {
       parameterName: `${base}/chat/api-url`,
       stringValue: fnUrl.url,

@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
+from botocore.exceptions import ClientError, EndpointConnectionError
 from fastapi.testclient import TestClient
 
 import src.chat_api.app as app_module
 from src.chat_api.app import app
-from src.common.errors import BedrockError
+from src.common.errors import BedrockError, DynamoAccessError
 from src.vector_store.searcher import SearchHit
 
 # --- fakes ------------------------------------------------------------------
@@ -23,10 +26,15 @@ class _FakeMasker:
 
 
 class _FakePersonalizer:
-    def __init__(self, history_text: str = "") -> None:
+    def __init__(self, history_text: str = "", error: Exception | None = None) -> None:
         self._history_text = history_text
+        self._error = error
+        self.calls: list[tuple[str, int]] = []
 
-    async def build_context(self, customer_id: str) -> str:
+    async def build_context(self, customer_id: str, limit: int = 5) -> str:
+        self.calls.append((customer_id, limit))
+        if self._error is not None:
+            raise self._error
         return self._history_text
 
 
@@ -43,6 +51,7 @@ class _FakeBedrock:
         self._deltas = deltas
         self._raise_mid = raise_mid
         self.embedded: str | None = None
+        self.summarized: list[str] = []
         self.allow_clarifying: bool | None = None
 
     async def embed(self, text: str) -> list[float]:
@@ -53,6 +62,10 @@ class _FakeBedrock:
         # Emulate the real best-effort contract: rewrite only when there is
         # history to condense against, otherwise return the message unchanged.
         return f"{message}::condensed" if history_text.strip() else message
+
+    async def summarize_for_handoff(self, history_text: str) -> str:
+        self.summarized.append(history_text)
+        return f"要約::{history_text}" if history_text.strip() else ""
 
     def sources_for(self, chunks: list[dict[str, Any]]) -> list[str]:
         seen: list[str] = []
@@ -69,8 +82,10 @@ class _FakeBedrock:
         history_text: str,
         max_tokens: int = 700,
         allow_clarifying: bool = False,
+        escalation_hint: bool = False,
     ) -> AsyncIterator[str]:
         self.allow_clarifying = allow_clarifying
+        self.escalation_hint = escalation_hint
         for d in self._deltas:
             yield d
         if self._raise_mid:
@@ -168,8 +183,10 @@ def test_chat_condenses_followup_before_retrieval(
         client.post("/chat", json={"message": "変動金利で", "sessionId": "s1"})
 
     assert bedrock.embedded == "変動金利で::condensed"
-    # The chat path lets the model ask a clarifying question.
+    # The chat path lets the model ask a clarifying question and point
+    # customers to the operator hand-off button.
     assert bedrock.allow_clarifying is True
+    assert bedrock.escalation_hint is True
 
 
 def test_chat_first_turn_embeds_message_unchanged(
@@ -196,7 +213,8 @@ def test_chat_no_usable_hits_returns_fallback(monkeypatch: pytest.MonkeyPatch) -
     assert ("sources", []) in events
     assert dict(events)["done"] == {"hit": False}
     tokens = "".join(d for e, d in events if e == "token")
-    assert "情報が見つかりませんでした" in tokens  # CHAT_FALLBACK (no operator promise)
+    assert "情報が見つかりませんでした" in tokens  # CHAT_FALLBACK
+    assert "オペレーターに相談" in tokens
 
 
 def test_chat_midstream_error_emits_error_event(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -235,3 +253,367 @@ def test_health_ok(monkeypatch: pytest.MonkeyPatch) -> None:
         resp = client.get("/health")
     assert resp.status_code == 200
     assert resp.json()["status"] == "ok"
+
+
+# --- /escalate ----------------------------------------------------------------
+
+RID = "11111111-2222-4333-8444-555555555555"
+RID_TAG = hashlib.sha256(RID.encode()).hexdigest()
+
+
+class _FakeConnect:
+    def __init__(
+        self,
+        *,
+        error: Exception | None = None,
+        response: dict[str, Any] | None = None,
+        stop_error: Exception | None = None,
+        attributes: dict[str, str] | None = None,
+    ) -> None:
+        self.calls: list[dict[str, Any]] = []
+        self.stopped: list[dict[str, Any]] = []
+        self._error = error
+        self._stop_error = stop_error
+        self._attributes = (
+            attributes
+            if attributes is not None
+            else {"channel": "web-chat", "escalationRequestTag": RID_TAG}
+        )
+        self._response = response or {
+            "ContactId": "contact-1",
+            "ParticipantId": "participant-1",
+            "ParticipantToken": "token-1",
+        }
+
+    def get_contact_attributes(self, **kwargs: Any) -> dict[str, Any]:
+        assert set(kwargs) == {"InstanceId", "InitialContactId"}
+        return {"Attributes": self._attributes}
+
+    def stop_contact(self, **kwargs: Any) -> dict[str, Any]:
+        self.stopped.append(kwargs)
+        if self._stop_error is not None:
+            raise self._stop_error
+        return {}
+
+    def start_chat_contact(self, **kwargs: Any) -> dict[str, Any]:
+        self.calls.append(kwargs)
+        if self._error is not None:
+            raise self._error
+        return self._response
+
+
+def _install_escalation(
+    monkeypatch: pytest.MonkeyPatch,
+    connect: _FakeConnect,
+    personalizer: _FakePersonalizer | None = None,
+) -> _FakeBedrock:
+    bedrock = _FakeBedrock([])
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=bedrock, personalizer=personalizer)
+    monkeypatch.setenv("CONNECT_INSTANCE_ID", "instance-1")
+    monkeypatch.setenv("CHAT_ESCALATION_FLOW_ID", "flow-1")
+    monkeypatch.setattr(app_module, "make_connect_client", lambda: connect)
+    return bedrock
+
+
+def test_escalate_starts_chat_contact(monkeypatch: pytest.MonkeyPatch) -> None:
+    connect = _FakeConnect()
+    _install_escalation(monkeypatch, connect)
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate", json={"sessionId": "s1", "requestId": RID})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["participantToken"] == "token-1"
+    assert body["contactId"] == "contact-1"
+    assert body["region"]
+    (call,) = connect.calls
+    assert call["InstanceId"] == "instance-1"
+    assert call["ContactFlowId"] == "flow-1"
+    assert call["ParticipantDetails"] == {"DisplayName": "お客さま"}
+    assert call["Attributes"]["sessionId"] == "s1"
+    assert call["SupportedMessagingContentTypes"] == ["text/plain"]
+    # Idempotent retry + cancel ownership both hang off the browser's requestId.
+    assert call["ClientToken"] == RID
+    assert call["Attributes"]["escalationRequestTag"] == RID_TAG
+    assert RID not in call["Attributes"].values()  # the capability is not stored
+
+
+def test_escalate_unconfigured_returns_503(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=_FakeBedrock([]))
+    monkeypatch.delenv("CONNECT_INSTANCE_ID", raising=False)
+    monkeypatch.delenv("CHAT_ESCALATION_FLOW_ID", raising=False)
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate", json={"requestId": RID})
+
+    assert resp.status_code == 503
+
+
+def test_escalate_connect_error_returns_502(monkeypatch: pytest.MonkeyPatch) -> None:
+    from botocore.exceptions import ClientError
+
+    error = ClientError(
+        {"Error": {"Code": "ResourceNotFoundException", "Message": "no flow"}},
+        "StartChatContact",
+    )
+    _install_escalation(monkeypatch, _FakeConnect(error=error))
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate", json={"requestId": RID})
+
+    assert resp.status_code == 502
+
+
+def test_escalate_botocore_error_returns_502(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Non-ClientError boto failures (endpoint/credentials) must not leak a 500.
+    from botocore.exceptions import EndpointConnectionError
+
+    error = EndpointConnectionError(endpoint_url="https://connect.example")
+    _install_escalation(monkeypatch, _FakeConnect(error=error))
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate", json={"requestId": RID})
+
+    assert resp.status_code == 502
+
+
+def test_escalate_missing_token_returns_502(monkeypatch: pytest.MonkeyPatch) -> None:
+    connect = _FakeConnect(response={"ContactId": "contact-1"})
+    _install_escalation(monkeypatch, connect)
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate", json={"requestId": RID})
+
+    assert resp.status_code == 502
+
+
+def test_escalate_session_id_truncated_and_optional(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connect = _FakeConnect()
+    _install_escalation(monkeypatch, connect)
+
+    with TestClient(app) as client:
+        client.post("/escalate", json={"sessionId": "x" * 300, "requestId": RID})
+        client.post("/escalate", json={"requestId": RID})
+
+    long_call, empty_call = connect.calls
+    assert long_call["Attributes"]["sessionId"] == "x" * 128
+    assert "sessionId" not in empty_call["Attributes"]
+
+
+def test_escalate_requires_demo_key_when_configured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _install_escalation(monkeypatch, _FakeConnect())
+    monkeypatch.setenv("DEMO_API_KEY", "secret")
+
+    with TestClient(app) as client:
+        unauthorized = client.post("/escalate", json={"requestId": RID})
+        authorized = client.post(
+            "/escalate", json={"requestId": RID}, headers={"x-demo-key": "secret"}
+        )
+
+    assert unauthorized.status_code == 401
+    assert authorized.status_code == 200
+
+
+def test_escalate_hands_over_summary_of_session_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connect = _FakeConnect()
+    personalizer = _FakePersonalizer("顧客: 住所を変えたい\nエージェント: アプリで変更できます")
+    bedrock = _install_escalation(monkeypatch, connect, personalizer)
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate", json={"sessionId": "s1", "requestId": RID})
+
+    assert resp.status_code == 200
+    assert personalizer.calls == [("s1", app_module.HANDOFF_HISTORY_TURNS)]
+    assert bedrock.summarized == ["顧客: 住所を変えたい\nエージェント: アプリで変更できます"]
+    summary = connect.calls[0]["Attributes"]["handoffSummary"]
+    assert summary.startswith(app_module.HANDOFF_SUMMARY_HEADER)
+    assert "要約::顧客: 住所を変えたい" in summary
+
+
+def test_escalate_without_history_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
+    connect = _FakeConnect()
+    _install_escalation(monkeypatch, connect, _FakePersonalizer(""))
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate", json={"sessionId": "s1", "requestId": RID})
+
+    assert resp.status_code == 200
+    summary = connect.calls[0]["Attributes"]["handoffSummary"]
+    assert summary == app_module.HANDOFF_SUMMARY_HEADER + app_module.NO_HANDOFF_SUMMARY
+
+
+def test_escalate_without_session_skips_history(monkeypatch: pytest.MonkeyPatch) -> None:
+    connect = _FakeConnect()
+    personalizer = _FakePersonalizer("顧客: 何か")
+    bedrock = _install_escalation(monkeypatch, connect, personalizer)
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate", json={"requestId": RID})
+
+    assert resp.status_code == 200
+    assert personalizer.calls == []
+    assert bedrock.summarized == []
+    attrs = connect.calls[0]["Attributes"]
+    assert "sessionId" not in attrs
+    assert attrs["handoffSummary"].endswith(app_module.NO_HANDOFF_SUMMARY)
+
+
+def test_escalate_proceeds_when_history_read_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    connect = _FakeConnect()
+    personalizer = _FakePersonalizer(error=DynamoAccessError("boom"))
+    _install_escalation(monkeypatch, connect, personalizer)
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate", json={"sessionId": "s1", "requestId": RID})
+
+    assert resp.status_code == 200  # reaching a human must not depend on history
+    assert connect.calls[0]["Attributes"]["handoffSummary"].endswith(
+        app_module.NO_HANDOFF_SUMMARY
+    )
+
+
+def test_escalate_proceeds_when_history_read_has_botocore_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connect = _FakeConnect()
+    personalizer = _FakePersonalizer(
+        error=EndpointConnectionError(endpoint_url="https://dynamodb")
+    )
+    _install_escalation(monkeypatch, connect, personalizer)
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate", json={"sessionId": "s1", "requestId": RID})
+
+    assert resp.status_code == 200
+    assert connect.calls[0]["Attributes"]["handoffSummary"].endswith(
+        app_module.NO_HANDOFF_SUMMARY
+    )
+
+
+@pytest.mark.parametrize("request_id", [None, "short", "x" * 65, "has space in it 123"])
+def test_escalate_rejects_missing_or_malformed_request_id(
+    monkeypatch: pytest.MonkeyPatch, request_id: str | None
+) -> None:
+    connect = _FakeConnect()
+    _install_escalation(monkeypatch, connect)
+    body = {} if request_id is None else {"requestId": request_id}
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate", json=body)
+
+    assert resp.status_code == 422
+    assert connect.calls == []
+
+
+def test_escalate_proceeds_when_summary_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    connect = _FakeConnect()
+    bedrock = _install_escalation(monkeypatch, connect, _FakePersonalizer("顧客: 質問"))
+
+    async def _slow(history_text: str) -> str:
+        await asyncio.sleep(5)
+        return "never"
+
+    monkeypatch.setattr(bedrock, "summarize_for_handoff", _slow)
+    monkeypatch.setattr(app_module, "HANDOFF_SUMMARY_TIMEOUT_S", 0.01)
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate", json={"sessionId": "s1", "requestId": RID})
+
+    assert resp.status_code == 200
+    assert connect.calls[0]["Attributes"]["handoffSummary"].endswith(
+        app_module.NO_HANDOFF_SUMMARY
+    )
+
+
+def test_cancel_escalation_stops_contact(monkeypatch: pytest.MonkeyPatch) -> None:
+    connect = _FakeConnect()
+    _install_escalation(monkeypatch, connect)
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate/cancel", json={"contactId": "contact-1", "requestId": RID})
+
+    assert resp.status_code == 200
+    assert resp.json() == {"stopped": True}
+    assert connect.stopped == [{"ContactId": "contact-1", "InstanceId": "instance-1"}]
+
+
+def test_cancel_escalation_already_ended_is_ok(monkeypatch: pytest.MonkeyPatch) -> None:
+    connect = _FakeConnect(
+        stop_error=ClientError(
+            {"Error": {"Code": "ContactNotFoundException", "Message": "gone"}}, "StopContact"
+        )
+    )
+    _install_escalation(monkeypatch, connect)
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate/cancel", json={"contactId": "contact-1", "requestId": RID})
+
+    assert resp.status_code == 200
+    assert resp.json() == {"stopped": False}
+
+
+def test_cancel_escalation_other_error_returns_502(monkeypatch: pytest.MonkeyPatch) -> None:
+    connect = _FakeConnect(
+        stop_error=ClientError(
+            {"Error": {"Code": "AccessDeniedException", "Message": "no"}}, "StopContact"
+        )
+    )
+    _install_escalation(monkeypatch, connect)
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate/cancel", json={"contactId": "contact-1", "requestId": RID})
+
+    assert resp.status_code == 502
+
+
+def test_cancel_escalation_rejects_blank_contact_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    connect = _FakeConnect()
+    _install_escalation(monkeypatch, connect)
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate/cancel", json={"contactId": "  ", "requestId": RID})
+
+    assert resp.status_code == 422
+    assert connect.stopped == []
+
+
+def test_cancel_escalation_requires_demo_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    connect = _FakeConnect()
+    _install_escalation(monkeypatch, connect)
+    monkeypatch.setenv("DEMO_API_KEY", "secret")
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate/cancel", json={"contactId": "contact-1", "requestId": RID})
+
+    assert resp.status_code == 401
+    assert connect.stopped == []
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    [
+        {"channel": "web-chat", "escalationRequestTag": "0" * 64},
+        {"channel": "web-chat", "escalationRequestId": RID},
+        {"channel": "voice", "escalationRequestTag": RID_TAG},
+        {},
+    ],
+)
+def test_cancel_escalation_refuses_contact_not_started_by_caller(
+    monkeypatch: pytest.MonkeyPatch, attributes: dict[str, str]
+) -> None:
+    connect = _FakeConnect(attributes=attributes)
+    _install_escalation(monkeypatch, connect)
+
+    with TestClient(app) as client:
+        resp = client.post("/escalate/cancel", json={"contactId": "contact-1", "requestId": RID})
+
+    assert resp.status_code == 200
+    assert resp.json() == {"stopped": False}
+    assert connect.stopped == []

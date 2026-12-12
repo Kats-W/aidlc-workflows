@@ -11,10 +11,11 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from aws_lambda_powertools import Logger
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from src.common.errors import (
     BedrockError,
@@ -51,6 +52,20 @@ _THROTTLE_CODES: frozenset[str] = frozenset(
 )
 #: Sentinel yielded by the streaming helper when the event stream is exhausted.
 _STREAM_END: object = object()
+
+#: Upper bound on the hand-off summary shown in the Connect chat. The flow's
+#: chat text allows up to 6,000 characters; 600 keeps it readable at a glance.
+HANDOFF_SUMMARY_MAX_CHARS = 600
+
+#: Japan Standard Time (no DST), used to date-stamp the RAG prompt so the model
+#: can check campaign periods against "today" without a tz database dependency.
+_JST = timezone(timedelta(hours=9))
+
+
+def _today_jst() -> str:
+    """Return today's date in JST as a Japanese-format string (2026年7月2日)."""
+    now = datetime.now(_JST)
+    return f"{now.year}年{now.month}月{now.day}日"
 
 
 class BedrockClient:
@@ -247,6 +262,56 @@ class BedrockClient:
         condensed = text.strip().splitlines()[0].strip() if text.strip() else ""
         return condensed or message
 
+    async def summarize_for_handoff(self, history_text: str) -> str:
+        """Summarize the AI chat so far for the human agent taking over.
+
+        The agent sees this at the top of the chat (and so does the customer,
+        which keeps the hand-off transparent), so the customer does not have to
+        explain their request again. ``history_text`` is already PII-masked.
+
+        Best-effort like :meth:`condense_query`: with no history, or on any
+        Bedrock failure, an empty string is returned and the hand-off proceeds
+        without a summary rather than failing.
+        """
+        if not history_text.strip():
+            return ""
+
+        prompt = (
+            "あなたはコンタクトセンターの引き継ぎメモ作成アシスタントです. "
+            "以下は AI チャットでのお客さまとの会話です. オペレーターが引き継ぐために, "
+            "次の3行だけを日本語で書いてください. 会話にない情報は加えず, "
+            "前置きや記号の装飾は書かないでください.\n"
+            "ご用件: (お客さまが知りたいこと・したいこと)\n"
+            "AIの案内: (AI がすでに案内した内容)\n"
+            "未解決の点: (まだ解決していないこと. 不明なら『不明』)\n\n"
+            f"# 会話\n{history_text.strip()}"
+        )
+        payload = json.dumps(
+            {
+                "anthropic_version": ANTHROPIC_VERSION,
+                "max_tokens": 400,
+                "messages": [{"role": "user", "content": prompt}],
+            }
+        )
+
+        def _invoke() -> str:
+            response = self._client.invoke_model(
+                modelId=RAG_ANSWER_MODEL_ID,
+                accept="application/json",
+                contentType="application/json",
+                body=payload,
+            )
+            body = json.loads(response["body"].read())
+            blocks = body["content"]
+            return "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+
+        try:
+            text = await asyncio.to_thread(_invoke)
+        except (ClientError, BotoCoreError, KeyError, ValueError, TypeError):
+            logger.warning("summarize_for_handoff failed; no summary", exc_info=True)
+            return ""
+        return text.strip()[:HANDOFF_SUMMARY_MAX_CHARS]
+
     async def generate_answer_stream(
         self,
         query: str,
@@ -254,6 +319,7 @@ class BedrockClient:
         history_text: str,
         max_tokens: int = 1024,
         allow_clarifying: bool = False,
+        escalation_hint: bool = False,
     ) -> AsyncIterator[str]:
         """Yield Claude Haiku 4.5 answer text deltas over the retrieved context.
 
@@ -268,6 +334,11 @@ class BedrockClient:
                 when the question branches into materially different parallel
                 cases. The voice path leaves this off (single-shot, latency
                 budget), so :meth:`generate_answer` never asks back.
+            escalation_hint: When ``True`` (the web chat, which has an operator
+                hand-off button), let the model point customers who cannot use
+                net banking — or whose request cannot be completed in the AI
+                chat — to that button. The voice path has its own queue-transfer
+                escalation, so it leaves this off.
 
         Raises:
             BedrockThrottledError: If Bedrock throttles the request (retryable).
@@ -277,7 +348,11 @@ class BedrockClient:
             raise BedrockError("cannot generate an answer for empty query")
 
         prompt = self._build_prompt(
-            query, context_chunks, history_text, allow_clarifying=allow_clarifying
+            query,
+            context_chunks,
+            history_text,
+            allow_clarifying=allow_clarifying,
+            escalation_hint=escalation_hint,
         )
         payload = json.dumps(
             {
@@ -563,13 +638,20 @@ class BedrockClient:
         history_text: str,
         *,
         allow_clarifying: bool = False,
+        escalation_hint: bool = False,
+        today: str | None = None,
     ) -> str:
         """Assemble the Japanese RAG prompt: history + references + question.
 
         When ``allow_clarifying`` is set (multi-turn chat), a drill-down policy
         is appended so the model narrows a branching question to one case with a
         single follow-up question instead of listing every case at once.
+
+        ``today`` (Japanese date string) defaults to the current JST date and
+        lets the model check campaign periods against the actual current day;
+        tests inject a fixed value.
         """
+        today = today or _today_jst()
         references = "\n\n".join(
             f"[参考{i + 1}] {str(c.get('text') or '').strip()}"
             for i, c in enumerate(context_chunks)
@@ -600,8 +682,28 @@ class BedrockClient:
             "案内する形態の場合がある. 参考情報で当行が直接提供していると確認できない限り"
             "『当行のNISA口座』等として説明しない.\n"
             "- 投資の勧誘や, 断定的判断の提供・元本や利回りの保証など, 金融商品取引法をはじめ"
-            "各業法に抵触しうる表現は一切しない.",
+            "各業法に抵触しうる表現は一切しない.\n"
+            f"# キャンペーンの扱い(本日: {today})\n"
+            "- キャンペーン情報は回答の主内容にしない. まず通常の商品・金利・手数料の条件で"
+            "回答し, キャンペーンに触れる場合は末尾に"
+            "『現在お得なキャンペーンも実施中です』程度の補足に留める.\n"
+            "- キャンペーンを補足する際は, 参考情報に実施期間が明記され, "
+            f"本日({today})がその期間内であると確認できる場合のみ案内する. "
+            "期間が過ぎている場合や期間を確認できない場合は, そのキャンペーンに触れない.",
         ]
+        if escalation_hint:
+            parts.append(
+                "# 有人チャネルへの切替\n"
+                "- このチャットには有人チャネルへの導線がある. お客さまが"
+                "ネットバンキング(アプリ・Web)を利用できない場合や, "
+                "AI チャットでは完結できないお手続きのご依頼の場合は, "
+                "画面の『オペレーターに相談』ボタンからオペレーターとのチャットに"
+                "切り替えられることを案内する. これは方針にある"
+                "『外部や他窓口へ案内する表現は使わない』『問い合わせ誘導を付けない』"
+                "ルールの唯一の例外である.\n"
+                "- 上記に該当しない通常の質問では, このボタンへの誘導を"
+                "回答の締めに付けない."
+            )
         if allow_clarifying:
             parts.append(
                 "# 対話的な絞り込み\n"

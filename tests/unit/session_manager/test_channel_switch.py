@@ -201,7 +201,9 @@ async def test_handler_missing_contact_id_raises(history_table) -> None:  # type
 @given(
     texts=st.lists(
         st.text(
-            alphabet=st.characters(blacklist_characters="\n"),
+            # codec="utf-8" drops lone surrogates, which cannot be encoded as
+            # UTF-8: DynamoDB (and moto) reject them before the code under test.
+            alphabet=st.characters(blacklist_characters="\n", codec="utf-8"),
             min_size=1,
             max_size=20,
         ),

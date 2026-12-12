@@ -24,12 +24,58 @@ All ARNs are published to SSM Parameter Store under `/au-jibun-bank/{env}/`.
 2. Claim a DID (direct inward dial) or toll-free number in the `ap-northeast-1` region.
 3. Assign the number to the **`au-jibun-bank-{env}-ai-agent`** contact flow.
 
-### 2. Create a routing profile
+### 2. Assign the escalation routing profile to agents
 
-1. In Connect → **Routing → Routing profiles → Add routing profile**.
-2. Name: `au-jibun-bank-{env}-default`.
-3. Add the **`au-jibun-bank-{env}-escalation`** queue with priority 1.
-4. Assign this profile to the agent(s) who will handle escalated calls.
+The `SharedInfra` stack creates the routing profile
+**`au-jibun-bank-{env}-escalation-agents`**, which serves the
+**`au-jibun-bank-{env}-escalation`** queue for both voice and chat (VOICE 1,
+CHAT 2 concurrent). Connect users are not managed by CDK, so an agent must be
+assigned to it; until then, escalated calls and web chats wait in the queue
+with no one to take them.
+
+1. In Connect → **Users → User management**, open each agent who handles escalations.
+2. Set **Routing profile** to `au-jibun-bank-{env}-escalation-agents` and save.
+   - CLI equivalent: `aws connect update-user-routing-profile --instance-id <id> --user-id <user-id> --routing-profile-id <profile-id>`
+3. Check: **Routing → Routing profiles → `au-jibun-bank-{env}-escalation-agents`** lists the agent.
+4. To take web chats, the agent sets their status to **Available** in the CCP;
+   the first message of a hand-off chat is the AI chat summary
+   (marked as AI-generated from the customer's input, identity not verified).
+
+#### Operator rule: hand-off chats with no customer
+
+A web chat hand-off can reach an agent after the customer has already gone.
+The browser stops the contact when it gives up or the tab closes, but it
+cannot when it never received the contact id. Examples: the response to its
+hand-off request was lost twice, or the tab closed while waiting for it.
+Such a chat arrives looking normal, so the agent handles it as follows:
+
+1. On accepting the chat, read the summary, then greet the customer
+   (for example 「お待たせいたしました。担当の〇〇です。」).
+2. Watch for a customer reply or typing. The chat window also shows a
+   "customer left" event when the customer disconnects.
+3. If the customer has left, or there is no reply **3 minutes** after the
+   greeting, send a closing message (for example 「ご応答がないため、
+   このチャットを終了いたします。改めてお問い合わせください。」) and
+   **end the chat**.
+4. Report it to the supervisor with your agent name and the time you
+   accepted the chat. Do not act on the summary alone: it is unverified
+   customer input.
+
+Nothing in this setup records the outcome automatically: there is no contact
+category or disposition code for it yet, so the agent's report is the record.
+To look into a report, the supervisor finds the contact in the Connect
+admin website under **Analytics and optimization → Contact search**
+(needs a security profile with Contact search access). Filter by the agent
+and channel **Chat**, with a time range starting at least an hour before the
+reported time: the search goes by when the contact started, and a hand-off
+can wait in the queue before an agent accepts it. An agent can hold two chats
+at once, so pick the candidate whose contact attributes show
+`channel = web-chat` and whose disconnect time matches the report, then read
+its contact ID. Then search the chat API Lambda's CloudWatch
+Logs (log group `/aws/lambda/au-jibun-bank-{env}-chat-api`) for that ID. The
+`escalated to human chat` entry shows when the hand-off was started. The
+browser's own time-outs are not logged on the server. A growing number of
+such reports means hand-off responses are being lost on the way to browsers.
 
 ### 3. Associate Lambda functions
 
