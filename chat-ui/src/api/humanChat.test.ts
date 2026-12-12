@@ -115,8 +115,10 @@ function fakeFetch(url: string, init: RequestInit): Promise<Response> {
     '/escalate/cancel': (b) => typeof b.contactId === 'string' && typeof b.requestId === 'string',
     '/participant/connection': (b) =>
       JSON.stringify(b.Type) === JSON.stringify(['WEBSOCKET', 'CONNECTION_CREDENTIALS']),
-    '/participant/transcript': (b) => typeof b.MaxResults === 'number',
-    '/participant/disconnect': () => true,
+    '/participant/transcript': (b) =>
+      JSON.stringify(b) ===
+      JSON.stringify({ MaxResults: 100, ScanDirection: 'BACKWARD', SortOrder: 'ASCENDING' }),
+    '/participant/disconnect': (b) => JSON.stringify(b) === '{}',
     '/participant/message': (b) => b.ContentType === 'text/plain' && typeof b.Content === 'string',
   };
   if (!sent || !shapeOk[path](sent)) throw new Error(`unexpected body on ${path}: ${init.body}`);

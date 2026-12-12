@@ -65,8 +65,13 @@ Nothing in this setup records the outcome automatically: there is no contact
 category or disposition code for it yet, so the agent's report is the record.
 To look into a report, the supervisor finds the contact in the Connect
 admin website under **Analytics and optimization → Contact search**
-(filter by agent, channel **Chat** and the reported time) and opens it to
-read its contact ID. Then search the chat API Lambda's CloudWatch
+(needs a security profile with Contact search access). Filter by the agent
+and channel **Chat**, with a time range starting at least an hour before the
+reported time: the search goes by when the contact started, and a hand-off
+can wait in the queue before an agent accepts it. An agent can hold two chats
+at once, so pick the candidate whose contact attributes show
+`channel = web-chat` and whose disconnect time matches the report, then read
+its contact ID. Then search the chat API Lambda's CloudWatch
 Logs (log group `/aws/lambda/au-jibun-bank-{env}-chat-api`) for that ID. The
 `escalated to human chat` entry shows when the hand-off was started. The
 browser's own time-outs are not logged on the server. A growing number of
