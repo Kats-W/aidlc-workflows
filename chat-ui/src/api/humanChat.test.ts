@@ -102,6 +102,24 @@ function fakeFetch(url: string, init: RequestInit): Promise<Response> {
   if (init.method !== 'POST' || !header || headers.get(header) !== value) {
     throw new Error(`unexpected request: ${init.method} ${path} ${header}=${headers.get(header)}`);
   }
+  if (headers.get('content-type') !== 'application/json') {
+    throw new Error(`unexpected content-type on ${path}`);
+  }
+  // Cleanup must survive a closing tab.
+  if ((path === '/participant/disconnect' || path === '/escalate/cancel') && init.keepalive !== true) {
+    throw new Error(`${path} without keepalive`);
+  }
+  const sent = JSON.parse(String(init.body ?? 'null'));
+  const shapeOk: Record<string, (b: Record<string, unknown>) => boolean> = {
+    '/escalate': (b) => typeof b.sessionId === 'string' && typeof b.requestId === 'string',
+    '/escalate/cancel': (b) => typeof b.contactId === 'string' && typeof b.requestId === 'string',
+    '/participant/connection': (b) =>
+      JSON.stringify(b.Type) === JSON.stringify(['WEBSOCKET', 'CONNECTION_CREDENTIALS']),
+    '/participant/transcript': (b) => typeof b.MaxResults === 'number',
+    '/participant/disconnect': () => true,
+    '/participant/message': (b) => b.ContentType === 'text/plain' && typeof b.Content === 'string',
+  };
+  if (!sent || !shapeOk[path](sent)) throw new Error(`unexpected body on ${path}: ${init.body}`);
   calls.push({ url, body: JSON.parse(String(init.body ?? '{}')), signal: init.signal ?? undefined });
   const queued = replies.get(path);
   const r = queued && queued.length ? queued.shift()! : DEFAULTS[path];

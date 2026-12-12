@@ -57,14 +57,17 @@ Such a chat arrives looking normal, so the agent handles it as follows:
    greeting, send a closing message (for example 「ご応答がないため、
    このチャットを終了いたします。改めてお問い合わせください。」) and
    **end the chat**.
-4. Report the contact ID to the supervisor (copy it from the contact's
-   details in the CCP). Do not act on the summary alone: it is unverified
+4. Report it to the supervisor with your agent name and the time you
+   accepted the chat. Do not act on the summary alone: it is unverified
    customer input.
 
 Nothing in this setup records the outcome automatically: there is no contact
 category or disposition code for it yet, so the agent's report is the record.
-To look into a reported contact, search the chat API Lambda's CloudWatch
-Logs (log group `/aws/lambda/au-jibun-bank-{env}-chat-api`) for the contact ID. The
+To look into a report, the supervisor finds the contact in the Connect
+admin website under **Analytics and optimization → Contact search**
+(filter by agent, channel **Chat** and the reported time) and opens it to
+read its contact ID. Then search the chat API Lambda's CloudWatch
+Logs (log group `/aws/lambda/au-jibun-bank-{env}-chat-api`) for that ID. The
 `escalated to human chat` entry shows when the hand-off was started. The
 browser's own time-outs are not logged on the server. A growing number of
 such reports means hand-off responses are being lost on the way to browsers.
