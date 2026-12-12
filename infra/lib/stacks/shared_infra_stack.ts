@@ -403,6 +403,15 @@ export class SharedInfraStack extends cdk.Stack {
           // Connect Contact Lens APIs require instance-scoped ARN.
           resources: [`arn:aws:connect:${this.region}:${account}:instance/*`],
         }),
+        new iam.PolicyStatement({
+          // Web chat hand-off to a human (ChatStack POST /escalate and
+          // /escalate/cancel). The boundary only caps permissions: the chat
+          // role's own policy narrows these to its instance, flow and contacts.
+          sid: 'ConnectChatEscalation',
+          effect: iam.Effect.ALLOW,
+          actions: ['connect:StartChatContact', 'connect:StopContact'],
+          resources: [`arn:aws:connect:${this.region}:${account}:instance/*`],
+        }),
       ],
     });
     permissionBoundary.applyRemovalPolicy(dataRemovalPolicy);
@@ -492,6 +501,38 @@ export class SharedInfraStack extends cdk.Stack {
       description: 'Human escalation queue for au Jibun Bank AI Agent',
     });
     connectEscalationQueue.applyRemovalPolicy(cdk.RemovalPolicy.RETAIN);
+
+    // Routing profile that serves the escalation queue. Without one, contacts
+    // transferred to the queue (voice and web chat) wait with no agent able to
+    // take them: the instance's default "Basic Routing Profile" only serves
+    // BasicQueue. Agents who handle escalations are assigned this profile
+    // (Connect users are managed outside CDK; see
+    // aidlc-docs/operations/connect-setup-guide.md). Not RETAINed: a rollback
+    // of the first create then removes it cleanly instead of leaving an
+    // orphan whose fixed name blocks the next deploy. Once agents are
+    // assigned, Connect refuses the delete, so it cannot vanish under them.
+    const connectEscalationRoutingProfile = new connect.CfnRoutingProfile(
+      this,
+      'ConnectEscalationRoutingProfile',
+      {
+        instanceArn: connectInstanceArn,
+        name: `${prefix}-escalation-agents`,
+        description: 'Agents who take human escalations from the AI agent (voice and chat)',
+        defaultOutboundQueueArn: connectEscalationQueue.attrQueueArn,
+        mediaConcurrencies: [
+          { channel: 'VOICE', concurrency: 1 },
+          { channel: 'CHAT', concurrency: 2 },
+        ],
+        queueConfigs: ['VOICE', 'CHAT'].map((channel) => ({
+          delay: 0,
+          priority: 1,
+          queueReference: { channel, queueArn: connectEscalationQueue.attrQueueArn },
+        })),
+      },
+    );
+    new cdk.CfnOutput(this, 'ConnectEscalationRoutingProfileArn', {
+      value: connectEscalationRoutingProfile.attrRoutingProfileArn,
+    });
 
     // -----------------------------------------------------------------------
     // 11. Amazon Lex v2 bot shell (ja-JP) (L1)

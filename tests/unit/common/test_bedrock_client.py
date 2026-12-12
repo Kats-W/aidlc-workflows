@@ -6,9 +6,9 @@ import json
 from unittest.mock import MagicMock
 
 import pytest
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, EndpointConnectionError
 
-from src.common.bedrock_client import EMBED_DIMENSIONS, BedrockClient
+from src.common.bedrock_client import EMBED_DIMENSIONS, HANDOFF_SUMMARY_MAX_CHARS, BedrockClient
 from src.common.errors import BedrockError, BedrockThrottledError, EmbeddingError
 
 
@@ -195,6 +195,75 @@ async def test_condense_query_falls_back_to_message_on_error() -> None:
     bedrock = BedrockClient(client=client)
     out = await bedrock.condense_query("変動で", history_text="顧客: 金利は")
     assert out == "変動で"
+
+
+async def test_summarize_for_handoff_returns_model_text() -> None:
+    client = MagicMock()
+    memo = "ご用件: 住所変更\nAIの案内: アプリ\n未解決の点: 不明\n"
+    client.invoke_model.return_value = {
+        "body": _mock_body({"content": [{"type": "text", "text": memo}]})
+    }
+    bedrock = BedrockClient(client=client)
+    out = await bedrock.summarize_for_handoff("顧客: 住所を変えたい")
+    assert out == "ご用件: 住所変更\nAIの案内: アプリ\n未解決の点: 不明"
+    prompt = json.loads(client.invoke_model.call_args.kwargs["body"])["messages"][0]["content"]
+    assert "顧客: 住所を変えたい" in prompt
+
+
+async def test_summarize_for_handoff_truncates_long_text() -> None:
+    client = MagicMock()
+    client.invoke_model.return_value = {
+        "body": _mock_body({"content": [{"type": "text", "text": "あ" * 2000}]})
+    }
+    out = await BedrockClient(client=client).summarize_for_handoff("顧客: 質問")
+    assert len(out) == HANDOFF_SUMMARY_MAX_CHARS
+
+
+async def test_summarize_for_handoff_no_history_skips_model_call() -> None:
+    client = MagicMock()
+    assert await BedrockClient(client=client).summarize_for_handoff("  ") == ""
+    client.invoke_model.assert_not_called()
+
+
+async def test_summarize_for_handoff_returns_empty_on_connection_error() -> None:
+    client = MagicMock()
+    client.invoke_model.side_effect = EndpointConnectionError(endpoint_url="https://bedrock")
+    assert await BedrockClient(client=client).summarize_for_handoff("顧客: 質問") == ""
+
+
+async def test_summarize_for_handoff_returns_empty_on_error() -> None:
+    client = MagicMock()
+    client.invoke_model.side_effect = ClientError(
+        {"Error": {"Code": "ThrottlingException", "Message": "slow"}}, "InvokeModel"
+    )
+    assert await BedrockClient(client=client).summarize_for_handoff("顧客: 質問") == ""
+
+
+def test_build_prompt_adds_escalation_hint_only_when_allowed() -> None:
+    base = BedrockClient._build_prompt("振込したい", _CHUNKS, history_text="")
+    assert "有人チャネルへの切替" not in base
+
+    hinted = BedrockClient._build_prompt(
+        "振込したい", _CHUNKS, history_text="", escalation_hint=True
+    )
+    assert "有人チャネルへの切替" in hinted
+    assert "オペレーターに相談" in hinted
+
+
+def test_build_prompt_includes_campaign_policy_with_today() -> None:
+    prompt = BedrockClient._build_prompt(
+        "定期預金の金利は", _CHUNKS, history_text="", today="2026年7月2日"
+    )
+    assert "キャンペーンの扱い(本日: 2026年7月2日)" in prompt
+    assert "回答の主内容にしない" in prompt
+    assert "期間内であると確認できる場合のみ案内" in prompt
+
+
+def test_build_prompt_defaults_today_to_jst_date() -> None:
+    # Without an injected date the policy carries a real "YYYY年M月D日" stamp.
+    prompt = BedrockClient._build_prompt("q", _CHUNKS, history_text="")
+    assert "キャンペーンの扱い(本日: 2" in prompt
+    assert "年" in prompt.split("キャンペーンの扱い(本日: ", 1)[1].split(")", 1)[0]
 
 
 def test_sources_for_dedupes() -> None:

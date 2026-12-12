@@ -16,6 +16,7 @@ on a Function URL in ``RESPONSE_STREAM`` mode.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 from collections.abc import AsyncIterator
@@ -24,12 +25,13 @@ from datetime import UTC, datetime
 from typing import Any
 
 from aws_lambda_powertools import Logger
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from src.common.bedrock_client import BedrockClient
-from src.common.errors import AppError
+from src.common.errors import AppError, DynamoAccessError
 from src.common.pii_masker import PiiMasker
 from src.rag_handler.handler import (
     ANONYMOUS,
@@ -48,12 +50,16 @@ logger = Logger()
 #: (no 6s budget here) but still bounded so answers stay concise and fast.
 CHAT_ANSWER_MAX_TOKENS: int = 700
 
-#: No-hit fallback for the web chat. Unlike the voice path's FALLBACK_ANSWER it
-#: does not promise an operator handoff (the demo has no escalation channel).
+#: No-hit fallback for the web chat: points to the 「オペレーターに相談」 button
+#: (POST /escalate) as well as rephrasing.
 CHAT_FALLBACK: str = (
     "申し訳ございません。ご質問に正確にお答えできる情報が見つかりませんでした。"
-    "お手数ですが、表現を変えてもう一度お試しください。"
+    "お手数ですが、表現を変えてもう一度お試しいただくか、"
+    "画面の「オペレーターに相談」からオペレーターにおたずねください。"
 )
+
+#: Recent turns (user + assistant each count as one) summarized for the agent.
+HANDOFF_HISTORY_TURNS: int = 10
 
 #: Shared searcher (holds the in-memory / S3 vector cache). Built once at
 #: startup so warm invocations skip the multi-hundred-MB cache load.
@@ -92,10 +98,33 @@ class ChatRequest(BaseModel):
     sessionId: str | None = None
 
 
+class CancelEscalationRequest(BaseModel):
+    """Stop a hand-off contact the browser could not join (or lost)."""
+
+    contactId: str
+
+
+class EscalateRequest(BaseModel):
+    """A request to hand the chat over to a human agent.
+
+    Deliberately carries no display name: letting the browser choose one would
+    allow impersonation in front of the agent, so the server fixes it.
+    """
+
+    sessionId: str | None = None
+
+
 def build_collaborators() -> tuple[PiiMasker, Personalizer, BedrockClient, HistoryRepository]:
     """Construct the per-request pipeline collaborators (patched out in tests)."""
     history = HistoryRepository()
     return PiiMasker(), Personalizer(history), BedrockClient(), history
+
+
+def make_connect_client() -> Any:
+    """Construct the boto3 Connect client (patched out in tests)."""
+    import boto3
+
+    return boto3.client("connect")
 
 
 def _verify_key(x_demo_key: str | None = Header(default=None)) -> None:
@@ -157,6 +186,7 @@ async def _event_stream(message: str, session_id: str | None) -> AsyncIterator[s
             history_text,
             max_tokens=CHAT_ANSWER_MAX_TOKENS,
             allow_clarifying=True,
+            escalation_hint=True,
         ):
             parts.append(delta)
             yield _sse("token", delta)
@@ -209,3 +239,137 @@ async def chat(req: ChatRequest, _: None = Depends(_verify_key)) -> StreamingRes
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+#: Heads the hand-off message. The flow shows the attribute as-is (a bare
+#: ``$.Attributes.handoffSummary`` reference), so the label is added here.
+#: The summary is generated from what the customer typed, so it is marked as
+#: such: it must not read as a verified fact (e.g. 「本人確認済み」).
+HANDOFF_SUMMARY_HEADER = (
+    "【AI チャットからの引き継ぎ内容】\n"
+    "※お客さまの入力をもとに AI が要約。本人確認は未実施\n"
+)
+
+#: Upper bound on waiting for the summary: reaching a human comes first.
+HANDOFF_SUMMARY_TIMEOUT_S: float = 4.0
+
+#: Shown in place of the summary when there is no AI conversation to hand over.
+NO_HANDOFF_SUMMARY = "AI チャットでのご相談内容はありません。"
+
+
+async def _handoff_summary(session_id: str) -> str:
+    """Summarize this session's AI chat for the agent; ``""`` if unavailable."""
+    if not session_id:
+        return ""
+    _masker, personalizer, bedrock, _history = build_collaborators()
+    try:
+        history_text = await personalizer.build_context(
+            session_id, limit=HANDOFF_HISTORY_TURNS
+        )
+    except DynamoAccessError:
+        logger.warning("could not read chat history for hand-off", exc_info=True)
+        return ""
+    try:
+        return await asyncio.wait_for(
+            bedrock.summarize_for_handoff(history_text), HANDOFF_SUMMARY_TIMEOUT_S
+        )
+    except TimeoutError:
+        logger.warning("hand-off summary timed out; continuing without it")
+        return ""
+
+
+@app.post("/escalate")
+async def escalate(req: EscalateRequest, _: None = Depends(_verify_key)) -> dict[str, Any]:
+    """Start a Connect chat contact routed to the human escalation queue (Q9).
+
+    Calls ``connect:StartChatContact`` with the chat escalation flow and returns
+    the participant credentials the browser needs to open its own
+    ``CreateParticipantConnection`` websocket (the ConnectParticipant API is
+    unsigned, so the client talks to Connect directly from there on).
+    """
+    instance_id = os.environ.get("CONNECT_INSTANCE_ID", "")
+    flow_id = os.environ.get("CHAT_ESCALATION_FLOW_ID", "")
+    if not instance_id or not flow_id:
+        raise HTTPException(status_code=503, detail="escalation is not configured")
+
+    display_name = "お客さま"
+    session_id = (req.sessionId or "").strip()[:128]
+    attributes = {"channel": "web-chat"}
+    if session_id:
+        # Lets the agent look up the prior AI conversation for this session.
+        attributes["sessionId"] = session_id
+    # The flow shows this to the agent (and the customer) as the first message,
+    # so the customer does not have to repeat their request. Best-effort: a
+    # history or Bedrock failure must not block reaching a human.
+    summary = await _handoff_summary(session_id)
+    attributes["handoffSummary"] = HANDOFF_SUMMARY_HEADER + (summary or NO_HANDOFF_SUMMARY)
+
+    connect = make_connect_client()
+
+    def _start() -> dict[str, Any]:
+        response: dict[str, Any] = connect.start_chat_contact(
+            InstanceId=instance_id,
+            ContactFlowId=flow_id,
+            ParticipantDetails={"DisplayName": display_name},
+            Attributes=attributes,
+            SupportedMessagingContentTypes=["text/plain"],
+        )
+        return response
+
+    try:
+        resp = await asyncio.to_thread(_start)
+    except (ClientError, BotoCoreError):
+        logger.exception("StartChatContact failed")
+        raise HTTPException(status_code=502, detail="failed to reach an operator") from None
+
+    token = str(resp.get("ParticipantToken") or "")
+    if not token:
+        logger.error("StartChatContact returned no ParticipantToken")
+        raise HTTPException(status_code=502, detail="failed to reach an operator")
+
+    logger.info("escalated to human chat", extra={"contact_id": resp.get("ContactId", "")})
+    return {
+        "contactId": resp.get("ContactId", ""),
+        "participantId": resp.get("ParticipantId", ""),
+        "participantToken": token,
+        # The browser builds the ConnectParticipant endpoint from this region.
+        "region": os.environ.get("AWS_REGION", "ap-northeast-1"),
+    }
+
+
+@app.post("/escalate/cancel")
+async def cancel_escalation(
+    req: CancelEscalationRequest, _: None = Depends(_verify_key)
+) -> dict[str, Any]:
+    """Stop a chat contact started by ``/escalate`` (``connect:StopContact``).
+
+    The browser calls this when it cannot set up or keep the participant
+    connection, so no customer-less chat waits in the agents' queue. The
+    contact id is an unguessable id only the browser that escalated holds.
+    """
+    instance_id = os.environ.get("CONNECT_INSTANCE_ID", "")
+    contact_id = req.contactId.strip()
+    if not instance_id:
+        raise HTTPException(status_code=503, detail="escalation is not configured")
+    if not contact_id or len(contact_id) > 256:
+        raise HTTPException(status_code=422, detail="invalid contactId")
+
+    connect = make_connect_client()
+
+    def _stop() -> None:
+        connect.stop_contact(ContactId=contact_id, InstanceId=instance_id)
+
+    try:
+        await asyncio.to_thread(_stop)
+    except ClientError as exc:
+        code = exc.response.get("Error", {}).get("Code", "")
+        # Already ended (agent or customer left, or it timed out): nothing to do.
+        if code in {"ContactNotFoundException", "ResourceNotFoundException"}:
+            return {"stopped": False}
+        logger.exception("StopContact failed")
+        raise HTTPException(status_code=502, detail="failed to stop the chat") from None
+    except BotoCoreError:
+        logger.exception("StopContact failed")
+        raise HTTPException(status_code=502, detail="failed to stop the chat") from None
+    logger.info("stopped escalation contact", extra={"contact_id": contact_id})
+    return {"stopped": True}

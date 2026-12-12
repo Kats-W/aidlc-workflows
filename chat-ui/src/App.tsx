@@ -2,14 +2,18 @@ import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import { streamChat, type Source } from './api/chatClient';
+import { HumanChatSession } from './api/humanChat';
 
 interface Message {
-  role: 'user' | 'assistant';
+  role: 'user' | 'assistant' | 'agent' | 'system';
   text: string;
   sources?: Source[];
   streaming?: boolean;
   error?: boolean;
+  displayName?: string;
 }
+
+type HumanMode = 'none' | 'connecting' | 'connected';
 
 const SUGGESTIONS = [
   '住宅ローンの金利を教えて',
@@ -21,16 +25,39 @@ export function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [humanMode, setHumanMode] = useState<HumanMode>('none');
   const sessionId = useRef<string>(crypto.randomUUID());
+  const humanSession = useRef<HumanChatSession | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages]);
 
+  // Leave the human chat cleanly if the tab closes mid-conversation.
+  useEffect(() => {
+    const leave = () => void humanSession.current?.disconnect();
+    window.addEventListener('beforeunload', leave);
+    return () => window.removeEventListener('beforeunload', leave);
+  }, []);
+
+  const append = (msg: Message) => setMessages((m) => [...m, msg]);
+
   async function send(text: string) {
     const message = text.trim();
     if (!message || busy) return;
+
+    if (humanMode === 'connected' && humanSession.current) {
+      setInput('');
+      append({ role: 'user', text: message });
+      try {
+        await humanSession.current.sendMessage(message);
+      } catch (e) {
+        append({ role: 'system', text: (e as Error).message, error: true });
+      }
+      return;
+    }
+
     setInput('');
     setBusy(true);
     setMessages((m) => [
@@ -56,17 +83,72 @@ export function App() {
     setBusy(false);
   }
 
+  async function escalate() {
+    if (humanMode !== 'none' || busy) return;
+    setHumanMode('connecting');
+    append({ role: 'system', text: 'オペレーターにおつなぎしています…' });
+
+    const session = new HumanChatSession({
+      onMessage: (msg) => append({ role: msg.role, text: msg.text, displayName: msg.displayName }),
+      onAgentJoined: (name) =>
+        append({ role: 'system', text: `${name} が入室しました。` }),
+      onEnded: () => {
+        humanSession.current = null;
+        setHumanMode('none');
+        append({ role: 'system', text: 'オペレーターとのチャットが終了しました。AI チャットに戻ります。' });
+      },
+      onError: (msg) => append({ role: 'system', text: msg, error: true }),
+    });
+    try {
+      await session.start(sessionId.current);
+      humanSession.current = session;
+      setHumanMode('connected');
+    } catch (e) {
+      setHumanMode('none');
+      append({
+        role: 'system',
+        text: `オペレーターへの接続に失敗しました: ${(e as Error).message}`,
+        error: true,
+      });
+    }
+  }
+
+  async function leaveHumanChat() {
+    const session = humanSession.current;
+    if (!session) return;
+    await session.disconnect();
+  }
+
   return (
     <div className="app">
       <header className="header">
         <div className="brand">AI カスタマーサポート</div>
         <div className="subtitle">日本語 RAG 技術デモ</div>
+        {humanMode === 'connected' ? (
+          <button className="escalate" onClick={leaveHumanChat}>
+            AI チャットに戻る
+          </button>
+        ) : (
+          <button
+            className="escalate"
+            onClick={escalate}
+            disabled={humanMode === 'connecting' || busy}
+          >
+            {humanMode === 'connecting' ? '接続中…' : 'オペレーターに相談'}
+          </button>
+        )}
       </header>
 
       <div className="notice" role="note">
         ⚠️ 非公式の技術デモです。実在の金融機関とは一切関係がなく、回答は AI 生成のため
         正確性を保証しません。
       </div>
+
+      {humanMode === 'connected' && (
+        <div className="human-banner" role="status">
+          👤 オペレーターとのチャット中です
+        </div>
+      )}
 
       <div className="messages" ref={scrollRef}>
         {messages.length === 0 && (
@@ -82,39 +164,53 @@ export function App() {
           </div>
         )}
 
-        {messages.map((m, i) => (
-          <div key={i} className={`row ${m.role}`}>
-            <div className={`bubble ${m.role} ${m.error ? 'error' : ''}`}>
-              {m.text ? (
-                m.role === 'assistant' && !m.error ? (
-                  <div className="markdown">
-                    <ReactMarkdown remarkPlugins={[remarkCjkFriendly]}>{m.text}</ReactMarkdown>
-                  </div>
-                ) : (
-                  m.text
-                )
-              ) : m.streaming ? (
-                <span className="dots">●●●</span>
-              ) : (
-                ''
-              )}
-              {m.role === 'assistant' && m.sources && m.sources.length > 0 && (
-                <div className="sources">
-                  <span className="sources-label">参照元</span>
-                  <ul>
-                    {m.sources.map((s) => (
-                      <li key={s.url}>
-                        <a href={s.url} target="_blank" rel="noreferrer" title={s.url}>
-                          {s.title || s.url}
-                        </a>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
+        {messages.map((m, i) =>
+          m.role === 'system' ? (
+            <div
+              key={i}
+              className={`system-note ${m.error ? 'error' : ''} ${m.text.includes('\n') ? 'multiline' : ''}`}
+            >
+              {m.text}
             </div>
-          </div>
-        ))}
+          ) : (
+            <div key={i} className={`row ${m.role === 'user' ? 'user' : 'other'}`}>
+              <div
+                className={`bubble ${m.role === 'user' ? 'user' : m.role === 'agent' ? 'agent' : 'assistant'} ${m.error ? 'error' : ''}`}
+              >
+                {m.role === 'agent' && (
+                  <div className="agent-name">{m.displayName || 'オペレーター'}</div>
+                )}
+                {m.text ? (
+                  m.role === 'assistant' && !m.error ? (
+                    <div className="markdown">
+                      <ReactMarkdown remarkPlugins={[remarkCjkFriendly]}>{m.text}</ReactMarkdown>
+                    </div>
+                  ) : (
+                    m.text
+                  )
+                ) : m.streaming ? (
+                  <span className="dots">●●●</span>
+                ) : (
+                  ''
+                )}
+                {m.role === 'assistant' && m.sources && m.sources.length > 0 && (
+                  <div className="sources">
+                    <span className="sources-label">参照元</span>
+                    <ul>
+                      {m.sources.map((s) => (
+                        <li key={s.url}>
+                          <a href={s.url} target="_blank" rel="noreferrer" title={s.url}>
+                            {s.title || s.url}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            </div>
+          ),
+        )}
       </div>
 
       <form
@@ -128,11 +224,15 @@ export function App() {
           className="text-input"
           value={input}
           onChange={(e) => setInput(e.target.value)}
-          placeholder="メッセージを入力…"
-          disabled={busy}
+          placeholder={humanMode === 'connected' ? 'オペレーターへのメッセージ…' : 'メッセージを入力…'}
+          disabled={busy || humanMode === 'connecting'}
           aria-label="メッセージ"
         />
-        <button className="send" type="submit" disabled={busy || !input.trim()}>
+        <button
+          className="send"
+          type="submit"
+          disabled={busy || humanMode === 'connecting' || !input.trim()}
+        >
           送信
         </button>
       </form>

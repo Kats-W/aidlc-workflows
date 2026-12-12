@@ -24,12 +24,22 @@ All ARNs are published to SSM Parameter Store under `/au-jibun-bank/{env}/`.
 2. Claim a DID (direct inward dial) or toll-free number in the `ap-northeast-1` region.
 3. Assign the number to the **`au-jibun-bank-{env}-ai-agent`** contact flow.
 
-### 2. Create a routing profile
+### 2. Assign the escalation routing profile to agents
 
-1. In Connect → **Routing → Routing profiles → Add routing profile**.
-2. Name: `au-jibun-bank-{env}-default`.
-3. Add the **`au-jibun-bank-{env}-escalation`** queue with priority 1.
-4. Assign this profile to the agent(s) who will handle escalated calls.
+The `SharedInfra` stack creates the routing profile
+**`au-jibun-bank-{env}-escalation-agents`**, which serves the
+**`au-jibun-bank-{env}-escalation`** queue for both voice and chat (VOICE 1,
+CHAT 2 concurrent). Connect users are not managed by CDK, so an agent must be
+assigned to it; until then, escalated calls and web chats wait in the queue
+with no one to take them.
+
+1. In Connect → **Users → User management**, open each agent who handles escalations.
+2. Set **Routing profile** to `au-jibun-bank-{env}-escalation-agents` and save.
+   - CLI equivalent: `aws connect update-user-routing-profile --instance-id <id> --user-id <user-id> --routing-profile-id <profile-id>`
+3. Check: **Routing → Routing profiles → `au-jibun-bank-{env}-escalation-agents`** lists the agent.
+4. To take web chats, the agent sets their status to **Available** in the CCP;
+   the first message of a hand-off chat is the AI chat summary
+   (marked as AI-generated from the customer's input, identity not verified).
 
 ### 3. Associate Lambda functions
 
