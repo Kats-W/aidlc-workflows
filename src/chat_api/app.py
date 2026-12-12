@@ -17,6 +17,7 @@ on a Function URL in ``RESPONSE_STREAM`` mode.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 from collections.abc import AsyncIterator
@@ -100,6 +101,16 @@ class ChatRequest(BaseModel):
 
 #: The browser's per-escalation id: letters, digits and dashes (a UUID).
 REQUEST_ID_PATTERN = r"^[A-Za-z0-9-]{16,64}$"
+
+
+def _request_tag(request_id: str) -> str:
+    """What the contact stores to prove ownership: a hash, not the requestId.
+
+    Contact attributes are visible to flows, agents and integrations, so the
+    requestId itself (which can cancel the chat and re-fetch its participant
+    token) is never stored there.
+    """
+    return hashlib.sha256(request_id.encode()).hexdigest()
 
 
 class CancelEscalationRequest(BaseModel):
@@ -315,7 +326,7 @@ async def escalate(req: EscalateRequest, _: None = Depends(_verify_key)) -> dict
 
     display_name = "お客さま"
     session_id = (req.sessionId or "").strip()[:128]
-    attributes = {"channel": "web-chat", "escalationRequestId": req.requestId}
+    attributes = {"channel": "web-chat", "escalationRequestTag": _request_tag(req.requestId)}
     if session_id:
         # Lets the agent look up the prior AI conversation for this session.
         attributes["sessionId"] = session_id
@@ -334,6 +345,8 @@ async def escalate(req: EscalateRequest, _: None = Depends(_verify_key)) -> dict
             ParticipantDetails={"DisplayName": display_name},
             Attributes=attributes,
             SupportedMessagingContentTypes=["text/plain"],
+            # A retry with the same token returns the original contact, keeping
+            # its first Attributes (the summary is not regenerated onto it).
             ClientToken=req.requestId,
         )
         return response
@@ -367,7 +380,7 @@ async def cancel_escalation(
 
     The browser calls this when it cannot set up or keep the participant
     connection, so no customer-less chat waits in the agents' queue. The
-    contact must carry the caller's ``requestId`` (set by ``/escalate``).
+    contact must carry the tag of the caller's ``requestId`` (set by ``/escalate``).
     """
     instance_id = os.environ.get("CONNECT_INSTANCE_ID", "")
     contact_id = req.contactId.strip()
@@ -385,7 +398,7 @@ async def cancel_escalation(
         ).get("Attributes", {})
         if (
             attrs.get("channel") != "web-chat"
-            or attrs.get("escalationRequestId") != req.requestId
+            or attrs.get("escalationRequestTag") != _request_tag(req.requestId)
         ):
             return False
         connect.stop_contact(ContactId=contact_id, InstanceId=instance_id)

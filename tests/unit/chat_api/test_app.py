@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 from collections.abc import AsyncIterator
 from typing import Any
@@ -257,6 +258,7 @@ def test_health_ok(monkeypatch: pytest.MonkeyPatch) -> None:
 # --- /escalate ----------------------------------------------------------------
 
 RID = "11111111-2222-4333-8444-555555555555"
+RID_TAG = hashlib.sha256(RID.encode()).hexdigest()
 
 
 class _FakeConnect:
@@ -275,7 +277,7 @@ class _FakeConnect:
         self._attributes = (
             attributes
             if attributes is not None
-            else {"channel": "web-chat", "escalationRequestId": RID}
+            else {"channel": "web-chat", "escalationRequestTag": RID_TAG}
         )
         self._response = response or {
             "ContactId": "contact-1",
@@ -333,7 +335,8 @@ def test_escalate_starts_chat_contact(monkeypatch: pytest.MonkeyPatch) -> None:
     assert call["SupportedMessagingContentTypes"] == ["text/plain"]
     # Idempotent retry + cancel ownership both hang off the browser's requestId.
     assert call["ClientToken"] == RID
-    assert call["Attributes"]["escalationRequestId"] == RID
+    assert call["Attributes"]["escalationRequestTag"] == RID_TAG
+    assert RID not in call["Attributes"].values()  # the capability is not stored
 
 
 def test_escalate_unconfigured_returns_503(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -596,8 +599,9 @@ def test_cancel_escalation_requires_demo_key(monkeypatch: pytest.MonkeyPatch) ->
 @pytest.mark.parametrize(
     "attributes",
     [
-        {"channel": "web-chat", "escalationRequestId": "99999999-0000-4000-8000-000000000000"},
-        {"channel": "voice", "escalationRequestId": RID},
+        {"channel": "web-chat", "escalationRequestTag": "0" * 64},
+        {"channel": "web-chat", "escalationRequestId": RID},
+        {"channel": "voice", "escalationRequestTag": RID_TAG},
         {},
     ],
 )

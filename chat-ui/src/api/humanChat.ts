@@ -90,6 +90,10 @@ export class HumanChatSession {
   private participantEndpoint = '';
   private cb: HumanChatCallbacks;
   private closed = false;
+  /** Set synchronously when we start leaving, before cleanup requests finish:
+   *  a socket closed by our own DisconnectParticipant must not trigger a
+   *  reconnect, nor a "connection lost" notice. */
+  private closing = false;
   /** True once the websocket reached `open`; gates onEnded/onError so a
    *  connection that never established doesn't fire "chat ended". */
   private connected = false;
@@ -109,18 +113,20 @@ export class HumanChatSession {
     this.participantEndpoint = `https://participant.connect.${region}.amazonaws.com`;
 
     try {
-      if (this.closed) throw new Error('chat already closed');
+      if (this.leaving) throw new Error('chat already closed');
       try {
         await this.connect();
       } catch (e) {
-        if (this.closed) throw e;
+        if (this.leaving) throw e;
         await sleep(1_000);
         await this.connect();
       }
     } catch (e) {
       // The contact was already started: stop it so the agent isn't handed a
-      // ghost chat the customer can never see.
-      await this.abandon();
+      // ghost chat the customer can never see. If leaveNow() already ran it
+      // had no contact id yet, so stop the contact now that we have one.
+      if (this.closing) await this.cancelContact();
+      else await this.abandon();
       throw e;
     }
   }
@@ -148,7 +154,7 @@ export class HumanChatSession {
       return await attempt();
     } catch (e) {
       const retry = (e as Error & { retry?: boolean }).retry ?? true;
-      if (!retry || this.closed) throw e;
+      if (!retry || this.leaving) throw e;
       return attempt();
     }
   }
@@ -173,31 +179,36 @@ export class HumanChatSession {
     const token = conn.ConnectionCredentials?.ConnectionToken ?? '';
     if (!wsUrl || !token) throw new Error('接続情報が不完全です');
     // disconnect() may have run while we were waiting: don't revive the chat.
-    if (this.closed) throw new Error('chat already closed');
+    if (this.leaving) throw new Error('chat already closed');
     this.connectionToken = token;
     await this.openWebsocket(wsUrl);
   }
 
   /** The websocket dropped unexpectedly: reconnect with backoff, else give up. */
   private async recover(): Promise<void> {
-    if (this.reconnecting || this.closed) return;
+    if (this.reconnecting || this.leaving) return;
     // A socket that stayed up long enough earns a fresh reconnect budget.
     if (Date.now() - this.openedAt >= STABLE_MS) this.reconnects = 0;
-    if (this.reconnects >= MAX_RECONNECTS) {
-      await this.abandon('オペレーターとの接続が切れました');
-      return;
-    }
-    this.reconnects += 1;
     this.reconnecting = true;
+    let ok = false;
     try {
-      await sleep(1_000 * 2 ** (this.reconnects - 1));
-      if (this.closed) return;
-      await this.connect();
-    } catch {
-      if (!this.closed) await this.abandon('オペレーターとの接続が切れました');
-      return;
+      while (!ok && this.reconnects < MAX_RECONNECTS) {
+        this.reconnects += 1;
+        await sleep(1_000 * 2 ** (this.reconnects - 1));
+        if (this.leaving) return;
+        try {
+          await this.connect();
+          ok = true;
+        } catch {
+          // try again while the budget lasts
+        }
+      }
     } finally {
       this.reconnecting = false;
+    }
+    if (!ok) {
+      if (!this.leaving) await this.abandon('オペレーターとの接続が切れました');
+      return;
     }
     await this.syncTranscript();
   }
@@ -229,6 +240,8 @@ export class HumanChatSession {
 
   /** Give up on the chat: leave as a participant and stop the contact server-side. */
   private async abandon(reason?: string): Promise<void> {
+    if (this.closing) return;
+    this.closing = true;
     const left = await this.disconnectParticipant();
     if (!left) await this.cancelContact();
     this.end(reason);
@@ -245,7 +258,7 @@ export class HumanChatSession {
       }, CONNECT_TIMEOUT_MS);
       ws.onopen = () => {
         clearTimeout(timer);
-        if (this.closed) {
+        if (this.leaving) {
           // disconnect() ran while this socket was opening.
           ws.close();
           reject(new Error('chat already closed'));
@@ -265,7 +278,7 @@ export class HumanChatSession {
       };
       ws.onclose = () => {
         // Ignore a socket we already replaced (reconnect) or closed ourselves.
-        if (this.ws !== ws || this.closed) return;
+        if (this.ws !== ws || this.leaving) return;
         if (this.connected) void this.recover();
       };
       ws.onmessage = (ev) => this.dispatch(ev.data as string);
@@ -292,6 +305,8 @@ export class HumanChatSession {
 
   /** Surface one chat item (live or from the transcript) at most once. */
   private handle(item: ChatItem): void {
+    // A queued frame or later transcript item must not follow "chat ended".
+    if (this.closed) return;
     if (item.Id) {
       if (this.seen.has(item.Id)) return;
       this.seen.add(item.Id);
@@ -339,14 +354,14 @@ export class HumanChatSession {
 
   /** Leave the chat: notify Connect, then close the websocket. */
   async disconnect(): Promise<void> {
-    if (this.closed) return;
     await this.abandon();
   }
 
   /** Tab is closing: fire leave and cancel together, without waiting on either
    *  (the page may be gone before a sequential fallback could run). */
   leaveNow(): void {
-    if (this.closed) return;
+    if (this.closing || this.closed) return;
+    this.closing = true;
     void this.disconnectParticipant();
     void this.cancelContact(false);
     this.end();
@@ -396,6 +411,10 @@ export class HumanChatSession {
     }
     // Still unconfirmed: an unattended chat ends server-side on Connect's own
     // timeouts (not verified for this instance).
+  }
+
+  private get leaving(): boolean {
+    return this.closing || this.closed;
   }
 
   private end(reason?: string): void {
