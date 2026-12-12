@@ -98,7 +98,9 @@ export function App() {
       onAgentJoined: (name) =>
         append({ role: 'system', text: `${name} が入室しました。` }),
       onEnded: (reason) => {
-        humanSession.current = null;
+        // Keep humanSession.current: its leave/cancel requests may still be in
+        // flight, and leaveNow() on tab close must reach them. send() only
+        // uses it in 'connected' mode, and a new hand-off replaces it.
         setHumanMode('none');
         append(
           reason
@@ -114,7 +116,7 @@ export function App() {
       await session.start(sessionId.current);
       setHumanMode('connected');
     } catch (e) {
-      humanSession.current = null;
+      // humanSession.current stays set while start()'s own cleanup finishes.
       setHumanMode('none');
       append({
         role: 'system',

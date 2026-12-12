@@ -94,6 +94,9 @@ export class HumanChatSession {
    *  a socket closed by our own DisconnectParticipant must not trigger a
    *  reconnect, nor a "connection lost" notice. */
   private closing = false;
+  /** Leave/cancel requests are settled (or the chat ended on Connect's side):
+   *  leaveNow() has nothing left to send. */
+  private cleanedUp = false;
   /** True once the websocket reached `open`; gates onEnded/onError so a
    *  connection that never established doesn't fire "chat ended". */
   private connected = false;
@@ -240,11 +243,14 @@ export class HumanChatSession {
 
   /** Give up on the chat: leave as a participant and stop the contact server-side. */
   private async abandon(reason?: string): Promise<void> {
-    if (this.closing) return;
+    if (this.leaving) return;
     this.closing = true;
+    // End the chat for the user now; the leave/cancel requests that follow
+    // can take seconds and must not leave the UI looking connected.
+    this.end(reason);
     const left = await this.disconnectParticipant();
     if (!left) await this.cancelContact();
-    this.end(reason);
+    this.cleanedUp = true;
   }
 
   private openWebsocket(url: string): Promise<void> {
@@ -333,6 +339,8 @@ export class HumanChatSession {
       if (event === 'participant.joined' && item.ParticipantRole === 'AGENT') {
         this.cb.onAgentJoined?.(item.DisplayName ?? 'オペレーター');
       } else if (event === 'chat.ended') {
+        // Connect ended it: no leave/cancel is needed.
+        this.cleanedUp = true;
         this.end();
       }
     }
@@ -340,6 +348,7 @@ export class HumanChatSession {
 
   /** Send a customer message over the ConnectParticipant REST API. */
   async sendMessage(text: string): Promise<void> {
+    if (this.leaving) throw new Error('オペレーターとのチャットは終了しました');
     const res = await fetch(`${this.participantEndpoint}/participant/message`, {
       method: 'POST',
       headers: {
@@ -360,8 +369,12 @@ export class HumanChatSession {
   /** Tab is closing: fire leave and cancel together, without waiting on either
    *  (the page may be gone before a sequential fallback could run). */
   leaveNow(): void {
-    if (this.closing || this.closed) return;
+    // Also while an ordinary disconnect is still in flight: its sequential
+    // cancel fallback would not survive the page going away. Both requests
+    // are idempotent, so sending them again is harmless.
+    if (this.cleanedUp) return;
     this.closing = true;
+    this.cleanedUp = true;
     void this.disconnectParticipant();
     void this.cancelContact(false);
     this.end();
