@@ -37,6 +37,9 @@ export interface HumanChatCallbacks {
   /** The chat is over; `reason` is set when it ended because of a failure. */
   onEnded?: (reason?: string) => void;
   onError?: (message: string) => void;
+  /** Nothing is left to send for this chat (leave/cancel settled, Connect
+   *  ended it, or no contact was ever started): the caller can drop it. */
+  onSettled?: () => void;
 }
 
 const ENDPOINT = (import.meta.env.VITE_CHAT_ENDPOINT ?? '').replace(/\/$/, '');
@@ -109,8 +112,16 @@ export class HumanChatSession {
   async start(sessionId: string): Promise<void> {
     if (!ENDPOINT) throw new Error('VITE_CHAT_ENDPOINT が設定されていません');
 
-    const { participantToken, contactId, region } = await this.escalate(sessionId);
-    if (!participantToken) throw new Error('接続情報を取得できませんでした');
+    let escalated: { participantToken: string; contactId: string; region: string };
+    try {
+      escalated = await this.escalate(sessionId);
+      if (!escalated.participantToken) throw new Error('接続情報を取得できませんでした');
+    } catch (e) {
+      // No contact id reached us, so there is nothing we could stop.
+      this.settle();
+      throw e;
+    }
+    const { participantToken, contactId, region } = escalated;
     this.participantToken = participantToken;
     this.contactId = contactId ?? '';
     this.participantEndpoint = `https://participant.connect.${region}.amazonaws.com`;
@@ -128,8 +139,12 @@ export class HumanChatSession {
       // The contact was already started: stop it so the agent isn't handed a
       // ghost chat the customer can never see. If leaveNow() already ran it
       // had no contact id yet, so stop the contact now that we have one.
-      if (this.closing) await this.cancelContact();
-      else await this.abandon();
+      if (this.closing) {
+        await this.cancelContact();
+        this.settle();
+      } else {
+        await this.abandon();
+      }
       throw e;
     }
   }
@@ -250,7 +265,7 @@ export class HumanChatSession {
     this.end(reason);
     const left = await this.disconnectParticipant();
     if (!left) await this.cancelContact();
-    this.cleanedUp = true;
+    this.settle();
   }
 
   private openWebsocket(url: string): Promise<void> {
@@ -340,8 +355,8 @@ export class HumanChatSession {
         this.cb.onAgentJoined?.(item.DisplayName ?? 'オペレーター');
       } else if (event === 'chat.ended') {
         // Connect ended it: no leave/cancel is needed.
-        this.cleanedUp = true;
         this.end();
+        this.settle();
       }
     }
   }
@@ -374,10 +389,10 @@ export class HumanChatSession {
     // are idempotent, so sending them again is harmless.
     if (this.cleanedUp) return;
     this.closing = true;
-    this.cleanedUp = true;
     void this.disconnectParticipant();
     void this.cancelContact(false);
     this.end();
+    this.settle(); // fire-and-forget: nothing more this page can do
   }
 
   /** DisconnectParticipant; true when Connect confirmed it. */
@@ -424,6 +439,12 @@ export class HumanChatSession {
     }
     // Still unconfirmed: the agent ends a chat whose customer never answers
     // (operator rule in aidlc-docs/operations/connect-setup-guide.md).
+  }
+
+  private settle(): void {
+    if (this.cleanedUp) return;
+    this.cleanedUp = true;
+    this.cb.onSettled?.();
   }
 
   private get leaving(): boolean {

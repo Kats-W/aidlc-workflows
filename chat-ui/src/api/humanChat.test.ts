@@ -118,6 +118,7 @@ function newSession() {
     onAgentJoined: (n) => events.push(`joined:${n}`),
     onEnded: (reason) => events.push(`ended:${reason ?? ''}`),
     onError: (m) => events.push(`error:${m}`),
+    onSettled: () => events.push('settled'),
   };
   return { session: new HumanChatSession(cb), events, messages };
 }
@@ -218,7 +219,8 @@ describe('start', () => {
       contactId: 'contact-1',
       requestId: callsTo('/escalate')[0].body.requestId,
     });
-    expect(events).toEqual([]); // the caller reports the failure from start()
+    // The caller reports the failure from start(): no "ended" notice.
+    expect(events).toEqual(['settled']);
   });
 
   it('stops the contact if the tab closed while /escalate was in flight', async () => {
@@ -293,7 +295,7 @@ describe('messages', () => {
     });
     ws.push({ Id: 'm1', Type: 'MESSAGE', ParticipantRole: 'AGENT', Content: '遅れて届いた' });
 
-    expect(events).toEqual(['ended:']);
+    expect(events).toEqual(['ended:', 'settled']);
     expect(messages).toEqual([]);
   });
 });
@@ -331,7 +333,7 @@ describe('reconnect', () => {
     await vi.advanceTimersByTimeAsync(1_000 + 2_000);
 
     expect(callsTo('/participant/connection')).toHaveLength(1 + 2);
-    expect(events).toEqual(['ended:オペレーターとの接続が切れました']);
+    expect(events).toEqual(['ended:オペレーターとの接続が切れました', 'settled']);
     expect(callsTo('/escalate/cancel')).toHaveLength(1); // disconnect was refused
   });
 
@@ -430,5 +432,48 @@ describe('leaving', () => {
     reply('/escalate/cancel', { status: 401 });
     await b.session.disconnect();
     expect(callsTo('/escalate/cancel')).toHaveLength(1);
+  });
+});
+
+describe('settled', () => {
+  it('settles only after the leave/cancel requests finish', async () => {
+    const { session, events } = await connected();
+    reply('/participant/disconnect', 'hang');
+
+    const leaving = session.disconnect();
+    expect(events).toEqual(['ended:']);
+    await vi.advanceTimersByTimeAsync(5_000);
+    await leaving;
+    expect(events).toEqual(['ended:', 'settled']);
+  });
+
+  it('settles at once when /escalate fails (no contact to stop)', async () => {
+    reply('/escalate', { status: 401 });
+    const { session, events } = newSession();
+
+    await expect(session.start('session-1')).rejects.toThrow();
+    expect(events).toEqual(['settled']);
+  });
+
+  it('settles when Connect ends the chat, and once only', async () => {
+    const { session, events } = await connected();
+    lastSocket().push({
+      Id: 'e1',
+      Type: 'EVENT',
+      ContentType: 'application/vnd.amazonaws.connect.event.chat.ended',
+    });
+    session.leaveNow();
+
+    expect(events).toEqual(['ended:', 'settled']);
+  });
+
+  it('settles after the connection-setup cleanup', async () => {
+    reply('/participant/connection', { status: 500 }, { status: 500 });
+    const { session, events } = newSession();
+    const started = session.start('session-1').catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await started;
+
+    expect(events).toEqual(['settled']);
   });
 });

@@ -28,6 +28,9 @@ export function App() {
   const [humanMode, setHumanMode] = useState<HumanMode>('none');
   const sessionId = useRef<string>(crypto.randomUUID());
   const humanSession = useRef<HumanChatSession | null>(null);
+  /** Every hand-off whose leave/cancel has not settled yet, including one
+   *  still cleaning up after a newer hand-off replaced humanSession. */
+  const unsettled = useRef(new Set<HumanChatSession>());
   const scrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -37,7 +40,7 @@ export function App() {
   // Leave the human chat if the tab closes mid-conversation (also while it is
   // still connecting). pagehide also fires where beforeunload does not (mobile).
   useEffect(() => {
-    const leave = () => humanSession.current?.leaveNow();
+    const leave = () => unsettled.current.forEach((s) => s.leaveNow());
     window.addEventListener('pagehide', leave);
     window.addEventListener('beforeunload', leave);
     return () => {
@@ -93,14 +96,14 @@ export function App() {
     setHumanMode('connecting');
     append({ role: 'system', text: 'オペレーターにおつなぎしています…' });
 
-    const session = new HumanChatSession({
+    const session: HumanChatSession = new HumanChatSession({
       onMessage: (msg) => append({ role: msg.role, text: msg.text, displayName: msg.displayName }),
       onAgentJoined: (name) =>
         append({ role: 'system', text: `${name} が入室しました。` }),
       onEnded: (reason) => {
-        // Keep humanSession.current: its leave/cancel requests may still be in
-        // flight, and leaveNow() on tab close must reach them. send() only
-        // uses it in 'connected' mode, and a new hand-off replaces it.
+        // Its leave/cancel may still be in flight: tab close reaches it via
+        // `unsettled`, and onSettled releases it.
+        if (humanSession.current === session) humanSession.current = null;
         setHumanMode('none');
         append(
           reason
@@ -109,14 +112,19 @@ export function App() {
         );
       },
       onError: (msg) => append({ role: 'system', text: msg, error: true }),
+      onSettled: () => {
+        unsettled.current.delete(session);
+        if (humanSession.current === session) humanSession.current = null;
+      },
     });
-    // Set before start() so closing the tab while connecting still cleans up.
+    // Tracked before start() so closing the tab while connecting cleans up.
+    unsettled.current.add(session);
     humanSession.current = session;
     try {
       await session.start(sessionId.current);
       setHumanMode('connected');
     } catch (e) {
-      // humanSession.current stays set while start()'s own cleanup finishes.
+      if (humanSession.current === session) humanSession.current = null;
       setHumanMode('none');
       append({
         role: 'system',
