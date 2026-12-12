@@ -422,8 +422,8 @@ export class HumanChatSession {
         // network error / timeout: retry below
       }
     }
-    // Still unconfirmed: an unattended chat ends server-side on Connect's own
-    // timeouts (not verified for this instance).
+    // Still unconfirmed: the agent ends a chat whose customer never answers
+    // (operator rule in aidlc-docs/operations/connect-setup-guide.md).
   }
 
   private get leaving(): boolean {

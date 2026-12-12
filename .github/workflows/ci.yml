@@ -58,6 +58,23 @@ jobs:
       - name: Check Lambda Node.js runtimes
         run: npm run check:runtimes
 
+  chat-ui-ci:
+    name: Chat UI CI
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: chat-ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
   cdk-deploy-dev:
     name: CDK Deploy (dev)
     runs-on: ubuntu-latest

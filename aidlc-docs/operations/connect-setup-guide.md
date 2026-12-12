@@ -41,6 +41,29 @@ with no one to take them.
    the first message of a hand-off chat is the AI chat summary
    (marked as AI-generated from the customer's input, identity not verified).
 
+#### Operator rule: hand-off chats with no customer
+
+A web chat hand-off can reach an agent after the customer has already gone.
+The browser stops the contact when it gives up or the tab closes, but it
+cannot when it never received the contact id. Examples: the response to its
+hand-off request was lost twice, or the tab closed while waiting for it.
+Such a chat arrives looking normal, so the agent handles it as follows:
+
+1. On accepting the chat, read the summary, then greet the customer
+   (for example 「お待たせいたしました。担当の〇〇です。」).
+2. Watch for a customer reply or typing. The chat window also shows a
+   "customer left" event when the customer disconnects.
+3. If the customer has left, or there is no reply **3 minutes** after the
+   greeting, send a closing message (for example 「ご応答がないため、
+   このチャットを終了いたします。改めてお問い合わせください。」) and
+   **end the chat**.
+4. In after-contact work, record the contact as "no customer response".
+   Do not act on the summary alone: it is unverified customer input.
+
+Supervisors can review these contacts in the contact search by that
+disposition. A rising count means hand-offs are being lost: check the chat
+API logs for `/escalate` timeouts.
+
 ### 3. Associate Lambda functions
 
 Connect must be granted access to each Lambda before the contact flow can invoke them.
