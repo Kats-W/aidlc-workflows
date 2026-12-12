@@ -321,13 +321,14 @@ export class ChatStack extends cdk.Stack {
         ],
       }),
     );
-    // POST /escalate/cancel stops a hand-off chat the browser could not join.
-    // (Both actions must also be allowed by the shared permission boundary.)
+    // POST /escalate/cancel stops a hand-off chat the browser could not join,
+    // after reading its attributes to check the caller started it.
+    // (These actions must also be allowed by the shared permission boundary.)
     chatRole.addToPolicy(
       new iam.PolicyStatement({
         sid: 'ConnectStopChatEscalation',
         effect: iam.Effect.ALLOW,
-        actions: ['connect:StopContact'],
+        actions: ['connect:GetContactAttributes', 'connect:StopContact'],
         resources: [`${connectInstanceArn}/contact/*`],
       }),
     );

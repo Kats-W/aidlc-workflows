@@ -34,11 +34,16 @@ export function App() {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages]);
 
-  // Leave the human chat cleanly if the tab closes mid-conversation.
+  // Leave the human chat if the tab closes mid-conversation (also while it is
+  // still connecting). pagehide also fires where beforeunload does not (mobile).
   useEffect(() => {
-    const leave = () => void humanSession.current?.disconnect();
+    const leave = () => humanSession.current?.leaveNow();
+    window.addEventListener('pagehide', leave);
     window.addEventListener('beforeunload', leave);
-    return () => window.removeEventListener('beforeunload', leave);
+    return () => {
+      window.removeEventListener('pagehide', leave);
+      window.removeEventListener('beforeunload', leave);
+    };
   }, []);
 
   const append = (msg: Message) => setMessages((m) => [...m, msg]);
@@ -92,18 +97,24 @@ export function App() {
       onMessage: (msg) => append({ role: msg.role, text: msg.text, displayName: msg.displayName }),
       onAgentJoined: (name) =>
         append({ role: 'system', text: `${name} が入室しました。` }),
-      onEnded: () => {
+      onEnded: (reason) => {
         humanSession.current = null;
         setHumanMode('none');
-        append({ role: 'system', text: 'オペレーターとのチャットが終了しました。AI チャットに戻ります。' });
+        append(
+          reason
+            ? { role: 'system', text: `${reason}。AI チャットに戻ります。`, error: true }
+            : { role: 'system', text: 'オペレーターとのチャットが終了しました。AI チャットに戻ります。' },
+        );
       },
       onError: (msg) => append({ role: 'system', text: msg, error: true }),
     });
+    // Set before start() so closing the tab while connecting still cleans up.
+    humanSession.current = session;
     try {
       await session.start(sessionId.current);
-      humanSession.current = session;
       setHumanMode('connected');
     } catch (e) {
+      humanSession.current = null;
       setHumanMode('none');
       append({
         role: 'system',

@@ -13,10 +13,17 @@
 //      Type MESSAGE/EVENT, ContentType, Content, ParticipantRole, DisplayName.
 //   4. Send with POST /participant/message using X-Amz-Bearer: ConnectionToken.
 //
-// Recovery: if the connection cannot be set up after the contact was started,
-// or the websocket drops and one reconnect (step 2 again with the same
-// participant token) fails, the contact is stopped through POST
-// {chat-api}/escalate/cancel so no customer-less chat is left in the queue.
+// Recovery:
+//   - /escalate carries a per-hand-off requestId (the StartChatContact
+//     ClientToken), so retrying a lost response returns the same contact
+//     instead of queueing a second one.
+//   - Setting up the participant connection is tried twice; a dropped
+//     websocket is reconnected with backoff, at most MAX_RECONNECTS times
+//     until the socket has stayed up for STABLE_MS.
+//   - Giving up leaves as a participant; if Connect does not confirm that, the
+//     contact is stopped through POST {chat-api}/escalate/cancel (which only
+//     accepts the requestId the contact was started with), so no
+//     customer-less chat is left in the queue.
 
 export interface HumanMessage {
   role: 'agent' | 'system';
@@ -27,7 +34,8 @@ export interface HumanMessage {
 export interface HumanChatCallbacks {
   onMessage?: (msg: HumanMessage) => void;
   onAgentJoined?: (displayName: string) => void;
-  onEnded?: () => void;
+  /** The chat is over; `reason` is set when it ended because of a failure. */
+  onEnded?: (reason?: string) => void;
   onError?: (message: string) => void;
 }
 
@@ -38,6 +46,22 @@ const EVENT_PREFIX = 'application/vnd.amazonaws.connect.event.';
 
 /** Bound on each Connect request and on opening the websocket. */
 const CONNECT_TIMEOUT_MS = 10_000;
+/** Bound on /escalate: the server spends up to 4 s on the summary first. */
+const ESCALATE_TIMEOUT_MS = 15_000;
+/** Bound on each leave/cancel request, so giving up never hangs the UI. */
+const CLEANUP_TIMEOUT_MS = 5_000;
+/** Reconnects allowed before the socket has stayed up for STABLE_MS. */
+const MAX_RECONNECTS = 2;
+const STABLE_MS = 30_000;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function demoHeaders(): Record<string, string> {
+  return {
+    'content-type': 'application/json',
+    ...(DEMO_KEY ? { 'x-demo-key': DEMO_KEY } : {}),
+  };
+}
 
 interface ChatItem {
   Id?: string;
@@ -52,7 +76,13 @@ export class HumanChatSession {
   private ws: WebSocket | null = null;
   private participantToken = '';
   private contactId = '';
+  /** Per-hand-off id: ClientToken for /escalate, ownership proof for cancel. */
+  private readonly requestId = crypto.randomUUID();
   private reconnecting = false;
+  private reconnects = 0;
+  private openedAt = 0;
+  /** Bumped per websocket, so a transcript fetched for an old one is dropped. */
+  private generation = 0;
   /** Ids of chat items already handled, so a post-reconnect transcript sync
    *  does not show a message twice. */
   private seen = new Set<string>();
@@ -72,33 +102,54 @@ export class HumanChatSession {
   async start(sessionId: string): Promise<void> {
     if (!ENDPOINT) throw new Error('VITE_CHAT_ENDPOINT が設定されていません');
 
-    const escalateRes = await fetch(`${ENDPOINT}/escalate`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(DEMO_KEY ? { 'x-demo-key': DEMO_KEY } : {}),
-      },
-      body: JSON.stringify({ sessionId }),
-      signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS),
-    });
-    if (!escalateRes.ok) throw new Error(`接続に失敗しました (HTTP ${escalateRes.status})`);
-    const { participantToken, contactId, region } = (await escalateRes.json()) as {
-      participantToken: string;
-      contactId: string;
-      region: string;
-    };
+    const { participantToken, contactId, region } = await this.escalate(sessionId);
     if (!participantToken) throw new Error('接続情報を取得できませんでした');
     this.participantToken = participantToken;
     this.contactId = contactId ?? '';
     this.participantEndpoint = `https://participant.connect.${region}.amazonaws.com`;
 
     try {
-      await this.connect();
+      if (this.closed) throw new Error('chat already closed');
+      try {
+        await this.connect();
+      } catch (e) {
+        if (this.closed) throw e;
+        await sleep(1_000);
+        await this.connect();
+      }
     } catch (e) {
       // The contact was already started: stop it so the agent isn't handed a
       // ghost chat the customer can never see.
       await this.abandon();
       throw e;
+    }
+  }
+
+  /** POST /escalate, retried once with the same requestId (idempotent). */
+  private async escalate(
+    sessionId: string,
+  ): Promise<{ participantToken: string; contactId: string; region: string }> {
+    const attempt = async () => {
+      const res = await fetch(`${ENDPOINT}/escalate`, {
+        method: 'POST',
+        headers: demoHeaders(),
+        body: JSON.stringify({ sessionId, requestId: this.requestId }),
+        signal: AbortSignal.timeout(ESCALATE_TIMEOUT_MS),
+      });
+      if (!res.ok) {
+        const err = new Error(`接続に失敗しました (HTTP ${res.status})`);
+        // 4xx will not change on retry; 5xx / network errors might.
+        (err as Error & { retry?: boolean }).retry = res.status >= 500;
+        throw err;
+      }
+      return (await res.json()) as { participantToken: string; contactId: string; region: string };
+    };
+    try {
+      return await attempt();
+    } catch (e) {
+      const retry = (e as Error & { retry?: boolean }).retry ?? true;
+      if (!retry || this.closed) throw e;
+      return attempt();
     }
   }
 
@@ -127,17 +178,23 @@ export class HumanChatSession {
     await this.openWebsocket(wsUrl);
   }
 
-  /** The websocket dropped unexpectedly: reconnect once, else stop the contact. */
+  /** The websocket dropped unexpectedly: reconnect with backoff, else give up. */
   private async recover(): Promise<void> {
     if (this.reconnecting || this.closed) return;
+    // A socket that stayed up long enough earns a fresh reconnect budget.
+    if (Date.now() - this.openedAt >= STABLE_MS) this.reconnects = 0;
+    if (this.reconnects >= MAX_RECONNECTS) {
+      await this.abandon('オペレーターとの接続が切れました');
+      return;
+    }
+    this.reconnects += 1;
     this.reconnecting = true;
     try {
+      await sleep(1_000 * 2 ** (this.reconnects - 1));
+      if (this.closed) return;
       await this.connect();
     } catch {
-      if (!this.closed) {
-        this.cb.onError?.('オペレーターとの接続が切れました');
-        await this.abandon();
-      }
+      if (!this.closed) await this.abandon('オペレーターとの接続が切れました');
       return;
     } finally {
       this.reconnecting = false;
@@ -147,6 +204,7 @@ export class HumanChatSession {
 
   /** After a reconnect, show what arrived while the socket was down. */
   private async syncTranscript(): Promise<void> {
+    const generation = this.generation;
     try {
       const res = await fetch(`${this.participantEndpoint}/participant/transcript`, {
         method: 'POST',
@@ -160,6 +218,9 @@ export class HumanChatSession {
       });
       if (!res.ok) return;
       const body = (await res.json()) as { Transcript?: ChatItem[] };
+      // Ended or replaced while fetching: these items belong to no live chat.
+      if (this.closed || generation !== this.generation) return;
+      // Only the newest 100 items are fetched; a longer outage can miss older ones.
       for (const item of body.Transcript ?? []) this.handle(item);
     } catch {
       // Best-effort: live messages keep arriving on the new socket.
@@ -167,16 +228,17 @@ export class HumanChatSession {
   }
 
   /** Give up on the chat: leave as a participant and stop the contact server-side. */
-  private async abandon(): Promise<void> {
+  private async abandon(reason?: string): Promise<void> {
     const left = await this.disconnectParticipant();
     if (!left) await this.cancelContact();
-    this.end();
+    this.end(reason);
   }
 
   private openWebsocket(url: string): Promise<void> {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(url);
       this.ws = ws;
+      this.generation += 1;
       const timer = setTimeout(() => {
         ws.close();
         reject(new Error('websocket open timed out'));
@@ -190,18 +252,15 @@ export class HumanChatSession {
           return;
         }
         this.connected = true;
+        this.openedAt = Date.now();
         // Required subscription frame; chat traffic arrives on aws/chat.
         ws.send(JSON.stringify({ topic: 'aws/subscribe', content: { topics: ['aws/chat'] } }));
         resolve();
       };
       ws.onerror = () => {
-        // Before `open` the caller's await rejects — surfacing the error there
-        // is enough; onError/onEnded only fire for an established chat.
-        // During a reconnect, recover() reports the outcome itself.
+        // An error is followed by close: recover() reports the outcome once,
+        // so the user does not see "error", "dropped" and "ended" in a row.
         clearTimeout(timer);
-        if (this.connected && !this.closed && !this.reconnecting) {
-          this.cb.onError?.('チャット接続でエラーが発生しました');
-        }
         reject(new Error('websocket error'));
       };
       ws.onclose = () => {
@@ -273,14 +332,23 @@ export class HumanChatSession {
         'x-amz-bearer': this.connectionToken,
       },
       body: JSON.stringify({ ContentType: 'text/plain', Content: text }),
+      signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS),
     });
     if (!res.ok) throw new Error(`送信に失敗しました (HTTP ${res.status})`);
   }
 
   /** Leave the chat: notify Connect, then close the websocket. */
   async disconnect(): Promise<void> {
-    const left = await this.disconnectParticipant();
-    if (!left) await this.cancelContact();
+    if (this.closed) return;
+    await this.abandon();
+  }
+
+  /** Tab is closing: fire leave and cancel together, without waiting on either
+   *  (the page may be gone before a sequential fallback could run). */
+  leaveNow(): void {
+    if (this.closed) return;
+    void this.disconnectParticipant();
+    void this.cancelContact(false);
     this.end();
   }
 
@@ -289,7 +357,7 @@ export class HumanChatSession {
     const token = this.connectionToken;
     if (!token) return false;
     try {
-      // keepalive lets the request survive a closing tab (beforeunload path).
+      // keepalive lets the request survive a closing tab.
       const res = await fetch(`${this.participantEndpoint}/participant/disconnect`, {
         method: 'POST',
         headers: {
@@ -298,6 +366,7 @@ export class HumanChatSession {
         },
         body: JSON.stringify({}),
         keepalive: true,
+        signal: AbortSignal.timeout(CLEANUP_TIMEOUT_MS),
       });
       return res.ok;
     } catch {
@@ -305,29 +374,35 @@ export class HumanChatSession {
     }
   }
 
-  /** Stop the contact through the chat API (fallback when we cannot leave as a participant). */
-  private async cancelContact(): Promise<void> {
+  /** Stop the contact through the chat API (fallback when we cannot leave as a
+   *  participant); retried once unless `retry` is false. */
+  private async cancelContact(retry = true): Promise<void> {
     if (!this.contactId) return;
-    try {
-      await fetch(`${ENDPOINT}/escalate/cancel`, {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          ...(DEMO_KEY ? { 'x-demo-key': DEMO_KEY } : {}),
-        },
-        body: JSON.stringify({ contactId: this.contactId }),
-        keepalive: true,
-      });
-    } catch {
-      // Best-effort: an unattended chat also times out server-side.
+    for (let attempt = 0; attempt < (retry ? 2 : 1); attempt++) {
+      try {
+        const res = await fetch(`${ENDPOINT}/escalate/cancel`, {
+          method: 'POST',
+          headers: demoHeaders(),
+          body: JSON.stringify({ contactId: this.contactId, requestId: this.requestId }),
+          keepalive: true,
+          signal: AbortSignal.timeout(CLEANUP_TIMEOUT_MS),
+        });
+        if (res.ok) return;
+        // 4xx (bad key, malformed request) will not succeed on retry.
+        if (res.status < 500) return;
+      } catch {
+        // network error / timeout: retry below
+      }
     }
+    // Still unconfirmed: an unattended chat ends server-side on Connect's own
+    // timeouts (not verified for this instance).
   }
 
-  private end(): void {
+  private end(reason?: string): void {
     const notify = this.connected && !this.closed;
     this.closed = true;
     this.ws?.close();
     this.ws = null;
-    if (notify) this.cb.onEnded?.();
+    if (notify) this.cb.onEnded?.(reason);
   }
 }
