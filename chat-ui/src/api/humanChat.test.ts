@@ -82,8 +82,26 @@ const DEFAULTS: Record<string, Reply> = {
   '/escalate/cancel': { status: 200, body: { stopped: true } },
 };
 
+/** Which credential each route takes (ConnectParticipant API contract):
+ *  the participant token only opens a connection; everything else uses the
+ *  connection token; the chat API uses the demo key. */
+const AUTH: Record<string, [header: string, value: string]> = {
+  '/escalate': ['x-demo-key', 'demo-key'],
+  '/escalate/cancel': ['x-demo-key', 'demo-key'],
+  '/participant/connection': ['x-amz-bearer', 'pt'],
+  '/participant/transcript': ['x-amz-bearer', 'ct'],
+  '/participant/disconnect': ['x-amz-bearer', 'ct'],
+  '/participant/message': ['x-amz-bearer', 'ct'],
+};
+
 function fakeFetch(url: string, init: RequestInit): Promise<Response> {
   const path = new URL(url).pathname;
+  // Reject a request the real service would: wrong method or credential.
+  const [header, value] = AUTH[path] ?? ['', ''];
+  const headers = new Headers(init.headers);
+  if (init.method !== 'POST' || !header || headers.get(header) !== value) {
+    throw new Error(`unexpected request: ${init.method} ${path} ${header}=${headers.get(header)}`);
+  }
   calls.push({ url, body: JSON.parse(String(init.body ?? '{}')), signal: init.signal ?? undefined });
   const queued = replies.get(path);
   const r = queued && queued.length ? queued.shift()! : DEFAULTS[path];

@@ -362,7 +362,12 @@ async def escalate(req: EscalateRequest, _: None = Depends(_verify_key)) -> dict
         logger.error("StartChatContact returned no ParticipantToken")
         raise HTTPException(status_code=502, detail="failed to reach an operator")
 
-    logger.info("escalated to human chat", extra={"contact_id": resp.get("ContactId", "")})
+    # Searchable by contact id when an agent reports a customer-less chat
+    # (connect-setup-guide.md, "hand-off chats with no customer").
+    logger.info(
+        "escalated to human chat",
+        extra={"contact_id": resp.get("ContactId", ""), "request_tag": _request_tag(req.requestId)},
+    )
     return {
         "contactId": resp.get("ContactId", ""),
         "participantId": resp.get("ParticipantId", ""),

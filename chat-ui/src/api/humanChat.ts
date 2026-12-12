@@ -110,10 +110,9 @@ export class HumanChatSession {
 
   /** Escalate via the chat API, then open the participant websocket. */
   async start(sessionId: string): Promise<void> {
-    if (!ENDPOINT) throw new Error('VITE_CHAT_ENDPOINT が設定されていません');
-
     let escalated: { participantToken: string; contactId: string; region: string };
     try {
+      if (!ENDPOINT) throw new Error('VITE_CHAT_ENDPOINT が設定されていません');
       escalated = await this.escalate(sessionId);
       if (!escalated.participantToken) throw new Error('接続情報を取得できませんでした');
     } catch (e) {

@@ -57,12 +57,17 @@ Such a chat arrives looking normal, so the agent handles it as follows:
    greeting, send a closing message (for example 「ご応答がないため、
    このチャットを終了いたします。改めてお問い合わせください。」) and
    **end the chat**.
-4. In after-contact work, record the contact as "no customer response".
-   Do not act on the summary alone: it is unverified customer input.
+4. Report the contact ID to the supervisor (copy it from the contact's
+   details in the CCP). Do not act on the summary alone: it is unverified
+   customer input.
 
-Supervisors can review these contacts in the contact search by that
-disposition. A rising count means hand-offs are being lost: check the chat
-API logs for `/escalate` timeouts.
+Nothing in this setup records the outcome automatically: there is no contact
+category or disposition code for it yet, so the agent's report is the record.
+To look into a reported contact, search the chat API Lambda's CloudWatch
+Logs (log group `/aws/lambda/au-jibun-bank-{env}-chat-api`) for the contact ID. The
+`escalated to human chat` entry shows when the hand-off was started. The
+browser's own time-outs are not logged on the server. A growing number of
+such reports means hand-off responses are being lost on the way to browsers.
 
 ### 3. Associate Lambda functions
 
