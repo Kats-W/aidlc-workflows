@@ -109,6 +109,7 @@ def test_customer_wording_without_a_cross_reference_still_counts(text: str) -> N
     [
         "までに口座開設されたお客さまはこちらをご確認ください。",
         "までに口座開設されたお客さまは こちら",  # a link split off by the crawler
+        "までに口座開設されたお客さまは、こちらをご確認ください。",
         "に新規でauじぶん銀行の口座を開設された方は以下をご確認ください。",
         # A long qualifier (about 50 characters) before the hand-off.
         "までに今回auじぶん銀行アプリまたはインターネットバンキングから円普通預金口座を"
