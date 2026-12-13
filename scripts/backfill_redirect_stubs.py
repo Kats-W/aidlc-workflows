@@ -19,7 +19,8 @@ This script does once what the fixed crawler now does on every crawl:
      chain is longer than MAX_HOPS, the stub is left for a later run. Chunks
      a re-indexed page no longer has are deleted too.
   5. Rebuild the vector cache from the VectorStore table, so a cache patch
-     the embedder could not apply (it only logs that) does not linger.
+     the embedder could not apply (it only logs that) does not linger. The
+     cache is also rebuilt first, as the embedder refuses to patch a drifted one.
 
 Rerunning after a failure is safe: re-indexing is idempotent, and once every
 target is indexed the ids to delete are written to the --plan file, so ids
@@ -216,6 +217,14 @@ def _write_plan(path: str, stub_ids: list[str]) -> None:
     os.replace(tmp, path)
 
 
+async def _rebuild_cache(s3: Any) -> int:
+    """Write the vector cache afresh from the VectorStore table; return its rows."""
+    items = await VectorStore(table_name=VECTOR_STORE).scan_all(consistent=True)
+    matrix, meta = build_matrix_and_meta(items)
+    await VectorCacheS3Store(bucket=CONTENT_BUCKET, client=s3).write(matrix, meta)
+    return len(meta)
+
+
 def _apply(
     stub_ids: list[str],
     target_chunks: dict[str, list[ContentChunk]],
@@ -240,6 +249,9 @@ def _apply(
         print(f"plan {plan}: {len(earlier)} ids from an earlier run")
 
     s3 = boto3.client("s3")
+    # Start from a consistent cache: the embedder refuses to patch a drifted one
+    # (its matrix and meta rows differ), which would stop every run here.
+    print(f"vector cache rebuilt before writing: {asyncio.run(_rebuild_cache(s3))} chunks")
 
     lam = boto3.client("lambda", config=Config(read_timeout=900, retries={"max_attempts": 0}))
     diff = boto3.resource("dynamodb", config=_CFG).Table(CONTENT_DIFF)
@@ -294,13 +306,7 @@ def _apply(
         asyncio.run(delete_texts(deletes))
     print(f"applied: upserted {len(upserts)}, deleted {len(deletes)}")
 
-    async def rebuild() -> int:
-        items = await VectorStore(table_name=VECTOR_STORE).scan_all(consistent=True)
-        matrix, meta = build_matrix_and_meta(items)
-        await VectorCacheS3Store(bucket=CONTENT_BUCKET, client=s3).write(matrix, meta)
-        return len(meta)
-
-    print(f"vector cache rebuilt: {asyncio.run(rebuild())} chunks")
+    print(f"vector cache rebuilt: {asyncio.run(_rebuild_cache(s3))} chunks")
 
 
 def main() -> None:
