@@ -124,3 +124,62 @@ async def test_batch_get_texts_missing_key(vector_table) -> None:  # type: ignor
     await store.upsert(_chunk("a#0"), [0.1, 0.2])
     texts = await store.batch_get_texts(["a#0", "missing"])
     assert texts == {"a#0": {"text": "text-a#0", "title": ""}}
+
+
+async def test_batch_get_texts_splits_requests_at_the_dynamodb_key_limit(
+    vector_table,  # type: ignore[no-untyped-def]
+) -> None:
+    store = VectorStore(table=vector_table)
+    ids = [f"p#{i}" for i in range(230)]
+    for cid in ids:
+        await store.upsert(_chunk(cid), [0.1, 0.2])
+    calls: list[int] = []
+    real = store._client.batch_get_item
+
+    def spy(**kwargs):  # type: ignore[no-untyped-def]
+        calls.append(len(next(iter(kwargs["RequestItems"].values()))["Keys"]))
+        return real(**kwargs)
+
+    store._client.batch_get_item = spy  # type: ignore[method-assign]
+    texts = await store.batch_get_texts(ids + ids[:5])  # duplicates read once
+    assert len(texts) == 230
+    assert calls == [100, 100, 30]
+
+
+async def test_batch_get_texts_retries_unprocessed_keys(
+    vector_table, monkeypatch  # type: ignore[no-untyped-def]
+) -> None:
+    import src.vector_store.store as store_mod
+
+    monkeypatch.setattr(store_mod, "BATCH_GET_RETRY_BASE_S", 0.0)
+    store = VectorStore(table=vector_table)
+    await store.upsert(_chunk("a#0"), [0.1, 0.2])
+    await store.upsert(_chunk("a#1"), [0.3, 0.4])
+    real = store._client.batch_get_item
+    state = {"n": 0}
+
+    def flaky(**kwargs):  # type: ignore[no-untyped-def]
+        state["n"] += 1
+        if state["n"] == 1:
+            # First call: DynamoDB processes nothing and hands the keys back.
+            return {"Responses": {}, "UnprocessedKeys": kwargs["RequestItems"]}
+        return real(**kwargs)
+
+    store._client.batch_get_item = flaky  # type: ignore[method-assign]
+    texts = await store.batch_get_texts(["a#0", "a#1"])
+    assert set(texts) == {"a#0", "a#1"}
+    assert state["n"] == 2
+
+
+async def test_batch_get_texts_gives_up_on_keys_never_processed(
+    vector_table, monkeypatch  # type: ignore[no-untyped-def]
+) -> None:
+    import src.vector_store.store as store_mod
+
+    monkeypatch.setattr(store_mod, "BATCH_GET_RETRY_BASE_S", 0.0)
+    store = VectorStore(table=vector_table)
+    store._client.batch_get_item = lambda **kw: {  # type: ignore[method-assign]
+        "Responses": {},
+        "UnprocessedKeys": kw["RequestItems"],
+    }
+    assert await store.batch_get_texts(["a#0"]) == {}

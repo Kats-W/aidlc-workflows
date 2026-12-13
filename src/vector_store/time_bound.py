@@ -52,15 +52,23 @@ _RANGE = re.compile(_date_pattern("a") + r"(?:[～〜~\-－―ー]+|から)\s*" 
 _UNTIL = re.compile(_date_pattern("c") + r"まで")
 
 
-#: Deadlines in a tax note are not offer periods: every deposit page carries the
-#: boilerplate 「復興特別所得税…2037年12月31日まで, 20.315％の源泉分離課税」,
-#: which would otherwise make any old campaign look current.
+#: Dates in a tax note are not offer periods: every deposit page carries the
+#: boilerplate 「復興特別所得税…2037年12月31日まで, 20.315％の源泉分離課税」
+#: (also written 「2013年1月1日から2037年12月31日まで」), which would otherwise
+#: make any old campaign look current. Only that statutory note is matched, so
+#: other tax wording (税引後 etc.) next to a real deadline does not hide it.
+_TAX_NOTE = re.compile(r"復興特別所得税|源泉分離課税")
+#: The surtax runs to a date fixed by law; only that end date is skipped, and only
+#: next to the note, so a real offer period written beside the note is kept.
+_SURTAX_END = date(2037, 12, 31)
 _TAX_NOTE_WINDOW = 60
 
 
-def _in_tax_note(text: str, match: re.Match[str]) -> bool:
+def _in_tax_note(text: str, match: re.Match[str], end: date) -> bool:
+    if end != _SURTAX_END:
+        return False
     window = text[max(0, match.start() - _TAX_NOTE_WINDOW) : match.end() + _TAX_NOTE_WINDOW]
-    return "税" in window
+    return bool(_TAX_NOTE.search(window))
 
 
 def today_jst() -> date:
@@ -132,16 +140,14 @@ def period_end_dates(text: str) -> list[date]:
                 continue
             end_year = start[0] + (1 if end[1] < start[1] else 0)
         d = _safe_date(end_year, end[1], end[2])
-        if d is not None:
+        if d is not None and not _in_tax_note(text, m, d):
             ends.append(d)
     for m in _UNTIL.finditer(text):
-        if _in_tax_note(text, m):
-            continue
         until = _parts(m, "c")
         if until is None or until[0] is None:
             continue
         d = _safe_date(until[0], until[1], until[2])
-        if d is not None:
+        if d is not None and not _in_tax_note(text, m, d):
             ends.append(d)
     return ends
 

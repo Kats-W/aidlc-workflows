@@ -71,10 +71,13 @@ _SOURCE_WEIGHT_RULES: tuple[tuple[str, float], ...] = (
 )
 
 
-#: Chunks of one time-bound page read to find its period (bounds the extra reads).
-MAX_PAGE_CHUNKS_FOR_PERIOD: int = 40
+#: Chunks of one time-bound page read to find its period (bounds the extra
+#: reads). The dev corpus has at most 26 chunks on such a page.
+MAX_PAGE_CHUNKS_FOR_PERIOD: int = 60
 
 #: Upper bound on candidates examined to fill ``top_k`` past expired offers.
+#: Bounded so one query cannot read the whole table; a result ranked beyond
+#: this many expired offers would be far below the relevance threshold anyway.
 MAX_SEARCH_CANDIDATES: int = 200
 
 
@@ -102,6 +105,10 @@ class CosineSimilaritySearcher:
         self._weights: np.ndarray = np.empty(0, dtype=np.float32)
         self._archived: np.ndarray = np.empty(0, dtype=bool)
         self._page_chunks: dict[str, list[str]] = {}
+        # Expiry verdict per time-bound page, valid for ``_verdict_day`` and the
+        # loaded corpus; saves rereading a page's chunks on every search.
+        self._page_expired: dict[str, bool] = {}
+        self._verdict_day: date | None = None
 
     def _corpus_index(self, meta: list[dict[str, Any]]) -> None:
         """Cache source weights, the archive mask and each page's chunk ids."""
@@ -117,6 +124,7 @@ class CosineSimilaritySearcher:
             if is_time_bound(url):
                 pages.setdefault(url, []).append(m["chunkId"])
         self._page_chunks = pages
+        self._page_expired = {}
         self._index_for = meta
 
     async def search(
@@ -162,7 +170,11 @@ class CosineSimilaritySearcher:
             if not self._archived[i]
         ]
         day = today or today_jst()
-        page_expired: dict[str, bool] = {}
+        if day != self._verdict_day:
+            self._page_expired = {}
+            self._verdict_day = day
+        # This search's verdicts: the cached ones plus any judged now.
+        page_expired = dict(self._page_expired)
         hits: list[SearchHit] = []
         expired = 0
         pos, batch_size = 0, top_k * 3 + 5
@@ -191,7 +203,8 @@ class CosineSimilaritySearcher:
 
         A page states its period once (often in its first chunk), so a
         time-bound page is judged on all of its chunks, not only the one that
-        matched. ``page_expired`` caches the verdict per page across batches.
+        matched. ``page_expired`` holds this search's verdicts; complete ones
+        are also cached on the searcher for later searches.
         """
         urls = {i: meta[i].get("sourceUrl", "") for i in batch}
         new_pages = {u for u in urls.values() if is_time_bound(u) and u not in page_expired}
@@ -206,7 +219,10 @@ class CosineSimilaritySearcher:
         for page, ids in page_ids.items():
             page_text = "\n".join(texts.get(cid, {}).get("text", "") for cid in ids)
             page_expired[page] = has_expired(page_text, day)
-
+            # Cache only a verdict from the whole page: with chunks unread, a
+            # "current" verdict may be wrong, so the page is read again next time.
+            if page_expired[page] or all(cid in texts for cid in ids):
+                self._page_expired[page] = page_expired[page]
         hits: list[SearchHit] = []
         dropped = 0
         for i in batch:

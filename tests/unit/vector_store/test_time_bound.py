@@ -64,3 +64,17 @@ def test_tax_note_deadline_is_not_an_offer_period() -> None:
     )
     assert period_end_dates(text) == [date(2013, 1, 31)]
     assert has_expired(text, TODAY)
+
+
+def test_tax_note_range_is_not_an_offer_period() -> None:
+    text = (
+        "実施期間 2020年1月1日～2020年2月1日 2013年1月1日から2037年12月31日まで"
+        "の利息には復興特別所得税が課されます。"
+    )
+    assert period_end_dates(text) == [date(2020, 2, 1)]
+
+
+def test_other_tax_wording_does_not_hide_a_deadline() -> None:
+    assert period_end_dates("申込期限は2025年3月31日まで。税引後の金利です。") == [
+        date(2025, 3, 31)
+    ]

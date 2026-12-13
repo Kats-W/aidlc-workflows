@@ -344,3 +344,48 @@ async def test_search_judges_a_time_bound_page_on_all_its_chunks() -> None:
     assert [h.chunk_id for h in hits] == ["rate"]
     read = store.batch_get_texts.call_args.args[0]  # type: ignore[attr-defined]
     assert "head" in read and len(read) == len(set(read))
+
+
+async def test_search_reuses_page_verdicts_across_searches(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import src.vector_store.searcher as searcher_mod
+
+    judged: list[str] = []
+    real = searcher_mod.has_expired
+
+    def counting(text: str, day: date) -> bool:
+        judged.append(text)
+        return real(text, day)
+
+    monkeypatch.setattr(searcher_mod, "has_expired", counting)
+    page = "https://x/campaign/2021/winter/"
+    items = _corpus(
+        ("head", page, "冬のキャンペーン 2021年12月1日～2022年1月31日", [0.0, 0.0, 1.0]),
+        ("detail", page, "特典の詳細", [1.0, 0.0, 0.0]),
+        ("rate", "https://x/products/yen_deposit/", "金利", [0.7, 0.3, 0.0]),
+    )
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY)
+    hits = await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY)
+    assert [h.chunk_id for h in hits] == ["rate"]
+    assert len(judged) == 1  # the second search used the cached verdict
+    await s.search([1.0, 0.0, 0.0], top_k=1, today=date(2027, 1, 1))
+    assert len(judged) == 2  # a new day judges again
+
+
+async def test_search_does_not_cache_a_page_it_could_not_read_fully() -> None:
+    page = "https://x/campaign/2021/winter/"
+    items = _corpus(
+        ("head", page, "冬のキャンペーン 2021年12月1日～2022年1月31日", [0.0, 0.0, 1.0]),
+        ("detail", page, "特典の詳細", [1.0, 0.0, 0.0]),
+    )
+    store = _store_with(items)
+    full = store.batch_get_texts.side_effect  # type: ignore[attr-defined]
+    # First read loses the dated chunk (left unprocessed by DynamoDB).
+    store.batch_get_texts.side_effect = [  # type: ignore[attr-defined]
+        {"detail": {"text": "特典の詳細", "title": ""}},
+    ]
+    s = CosineSimilaritySearcher(store)  # type: ignore[arg-type]
+    first = await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY)
+    assert [h.chunk_id for h in first] == ["detail"]  # judged on what was read
+    store.batch_get_texts.side_effect = full  # type: ignore[attr-defined]
+    assert await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY) == []

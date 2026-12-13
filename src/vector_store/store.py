@@ -8,6 +8,7 @@ for the cosine-similarity searcher. Embeddings are stored as lists of
 from __future__ import annotations
 
 import asyncio
+import time
 from decimal import Decimal
 from typing import Any
 
@@ -21,6 +22,12 @@ from src.common.errors import DynamoAccessError
 from src.crawler.parser import ContentChunk
 
 logger = Logger()
+
+#: DynamoDB BatchGetItem accepts at most 100 keys per request.
+BATCH_GET_MAX_KEYS: int = 100
+#: Attempts per request while DynamoDB returns UnprocessedKeys.
+BATCH_GET_MAX_ATTEMPTS: int = 3
+BATCH_GET_RETRY_BASE_S: float = 0.05
 
 
 class _FloatDeserializer(TypeDeserializer):
@@ -122,34 +129,49 @@ class VectorStore:
         await asyncio.to_thread(_warm)
 
     async def batch_get_texts(self, chunk_ids: list[str]) -> dict[str, dict[str, str]]:
-        """Fetch ``text`` and ``title`` for a small set of chunk IDs.
+        """Fetch ``text`` and ``title`` for chunk IDs.
 
-        Returns ``{chunkId: {"text": ..., "title": ...}}`` (title may be "").
+        Requests at most ``BATCH_GET_MAX_KEYS`` keys per call (DynamoDB's
+        limit) and retries unprocessed keys a few times. Returns
+        ``{chunkId: {"text": ..., "title": ...}}`` (title may be ""); an id
+        still unprocessed after the retries is absent from the result.
         """
 
         if not chunk_ids:
             return {}
 
         def _get() -> dict[str, dict[str, str]]:
-            try:
-                response = self._client.batch_get_item(
-                    RequestItems={
-                        self._table_name: {
-                            "Keys": [{"chunkId": {"S": cid}} for cid in chunk_ids],
-                            "ProjectionExpression": "chunkId, #t, title",
-                            "ExpressionAttributeNames": {"#t": "text"},
-                        }
-                    }
-                )
-            except ClientError as exc:
-                raise DynamoAccessError("failed to batch_get_texts") from exc
             result: dict[str, dict[str, str]] = {}
-            for item in response.get("Responses", {}).get(self._table_name, []):
-                cid = item["chunkId"]["S"]
-                result[cid] = {
-                    "text": item.get("text", {}).get("S", ""),
-                    "title": item.get("title", {}).get("S", ""),
+            ids = list(dict.fromkeys(chunk_ids))
+            for start in range(0, len(ids), BATCH_GET_MAX_KEYS):
+                request: dict[str, Any] = {
+                    self._table_name: {
+                        "Keys": [
+                            {"chunkId": {"S": cid}}
+                            for cid in ids[start : start + BATCH_GET_MAX_KEYS]
+                        ],
+                        "ProjectionExpression": "chunkId, #t, title",
+                        "ExpressionAttributeNames": {"#t": "text"},
+                    }
                 }
+                for attempt in range(BATCH_GET_MAX_ATTEMPTS):
+                    try:
+                        response = self._client.batch_get_item(RequestItems=request)
+                    except ClientError as exc:
+                        raise DynamoAccessError("failed to batch_get_texts") from exc
+                    for item in response.get("Responses", {}).get(self._table_name, []):
+                        result[item["chunkId"]["S"]] = {
+                            "text": item.get("text", {}).get("S", ""),
+                            "title": item.get("title", {}).get("S", ""),
+                        }
+                    request = response.get("UnprocessedKeys") or {}
+                    if not request:
+                        break
+                    if attempt + 1 < BATCH_GET_MAX_ATTEMPTS:
+                        time.sleep(BATCH_GET_RETRY_BASE_S * (2**attempt))
+                if request:
+                    # Callers treat a missing id as "text unknown".
+                    logger.warning("batch_get_texts left keys unprocessed")
             return result
 
         return await asyncio.to_thread(_get)
