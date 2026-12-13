@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import remarkCjkFriendly from 'remark-cjk-friendly';
 import { streamChat, type Source } from './api/chatClient';
 import { HumanChatSession } from './api/humanChat';
+import { remarkPlugins } from './markdown';
 
 interface Message {
   role: 'user' | 'assistant' | 'agent' | 'system';
@@ -204,7 +204,7 @@ export function App() {
                 {m.text ? (
                   m.role === 'assistant' && !m.error ? (
                     <div className="markdown">
-                      <ReactMarkdown remarkPlugins={[remarkCjkFriendly]}>{m.text}</ReactMarkdown>
+                      <ReactMarkdown remarkPlugins={remarkPlugins}>{m.text}</ReactMarkdown>
                     </div>
                   ) : (
                     m.text
