@@ -78,10 +78,12 @@ def _in_tax_note(text: str, match: re.Match[str], end: date) -> bool:
 #: is how campaigns state their own period, so it still counts, and so does a
 #: campaign period followed by a link label such as 「対象となる方はこちら」: the
 #: period must qualify the customer (「…までに／に …された方は」), and 「こちら」
-#: must be the link itself, not 「こちらの特典」.
+#: must be a pointer (「こちらをご確認」), not 「こちらの特典」 or
+#: 「こちらからエントリー」. Nothing here crosses a line break.
 _CROSS_REFERENCE = re.compile(
-    r"^\s*(?:まで)?に[^。！？!?\n]{0,60}?(?:され|し|いただい)た\s*(?:お客さま|方)\s*は[\s、，,]*"
-    r"(?:こちら|以下)(?![ \t\u3000]*の)"
+    r"^[ \t\u3000]*(?:まで)?に[^。！？!?\n]{0,60}?(?:され|し|いただい)た[ \t\u3000]*"
+    r"(?:お客さま|方)[ \t\u3000]*は[ \t\u3000、，,]*(?:こちら|以下)"
+    r"(?=[ \t\u3000]*(?:をご?(?:確認|覧|参照)|[。\n]|$))"
 )
 _CROSS_REFERENCE_WINDOW = 100
 

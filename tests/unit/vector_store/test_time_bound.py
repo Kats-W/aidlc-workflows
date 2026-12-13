@@ -132,6 +132,10 @@ def test_cross_reference_wordings(tail: str) -> None:
         # The same with a space left by a split <span>.
         "2025年10月1日～2025年12月31日までにお申込みいただいた方はこちら の特典の対象となります",
         "2025年10月1日～2025年12月31日までにお申込みいただいた方は以下\u3000の特典の対象となります",
+        # A call to action is the campaign's own deadline, not a hand-off.
+        "2025年10月1日～2025年12月31日までに口座を開設された方はこちらからエントリーしてください",
+        # The qualifier is on the next line: not attached to this period.
+        "2025年10月1日～2025年12月31日\nにお申込みいただいた方はこちらをご確認ください",
     ],
 )
 def test_link_label_after_a_campaign_period_does_not_hide_it(text: str) -> None:
