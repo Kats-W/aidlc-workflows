@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Sequence
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlparse
 
@@ -33,16 +32,6 @@ _REFRESH = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*[;,]\s*url\s*=\s*(\S+)", re.IGNORE
 _REFRESH_MAX_DELAY_S = 5.0
 #: A page with more body text than this is a real page even if it refreshes.
 _STUB_MAX_BODY_CHARS = 200
-#: The site name after a page title: 「au PAY 連携優遇プログラム | auじぶん銀行」.
-_SITE_SUFFIX = re.compile(r"\s*[|\uff5c]\s*(?:au)?じぶん銀行\s*$")
-#: Label for the other names of a page, prefixed to each of its chunks.
-ALIAS_LABEL = "【このページで案内している旧ページ】"
-
-
-def alias_prefix(aliases: Sequence[str]) -> str:
-    """Return the text prefixed to each chunk of a page known by ``aliases``."""
-    names = sorted({a.strip() for a in aliases if a.strip()})
-    return f"{ALIAS_LABEL}{'、'.join(names)}\n" if names else ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,18 +68,12 @@ class ContentParser:
         self._max_chars = max_chars
         self._overlap_chars = overlap_chars
 
-    def parse(
-        self, raw_html: bytes | str, source_url: str, aliases: Sequence[str] = ()
-    ) -> list[ContentChunk]:
+    def parse(self, raw_html: bytes | str, source_url: str) -> list[ContentChunk]:
         """Parse ``raw_html`` into a list of hashed :class:`ContentChunk`.
 
         ``raw_html`` may be raw bytes; BeautifulSoup then detects the page
         encoding from its ``<meta charset>`` (some legacy sections are Shift_JIS
         with no HTTP charset header, which httpx would otherwise mis-decode).
-
-        ``aliases`` are other names this page is known by: the titles of pages
-        that redirect here (see :meth:`refresh_target`). They are prefixed to
-        every chunk, so a question naming the old page still finds this one.
 
         Raises:
             ParseError: If the HTML yields no extractable body text.
@@ -99,12 +82,10 @@ class ContentParser:
         if not text:
             raise ParseError(f"no extractable text for {source_url}")
         title = self._extract_title(raw_html)
-        prefix = alias_prefix(aliases)
 
         url_hash = self.compute_hash(source_url)
         chunks: list[ContentChunk] = []
         for index, piece in enumerate(self._chunk(text, self._max_chars)):
-            piece = prefix + piece
             chunks.append(
                 ContentChunk(
                     chunk_id=f"{url_hash}#{index}",
@@ -175,10 +156,6 @@ class ContentParser:
         for tag in body(list(_NON_CONTENT_TAGS)):
             tag.decompose()
         return re.sub(r"[\s　]+", "", body.get_text())
-
-    def page_name(self, html: bytes | str) -> str:
-        """Return the page's title without the site suffix (「 | auじぶん銀行」)."""
-        return _SITE_SUFFIX.sub("", self._extract_title(html)).strip()
 
     def _extract_title(self, html: bytes | str) -> str:
         """Return the page's <title> text (collapsed whitespace), or ""."""

@@ -44,14 +44,3 @@ async def test_save_and_load_roundtrip(state_store: CrawlStateStore) -> None:
 async def test_load_returns_none_on_corrupt_json(state_store: CrawlStateStore) -> None:
     state_store._client.put_object(Bucket=BUCKET, Key=_STATE_KEY, Body=b"not json")
     assert await state_store.load() is None
-
-
-async def test_aliases_absent_corrupt_and_roundtrip(state_store: CrawlStateStore) -> None:
-    from src.crawler.state_store import _ALIASES_KEY
-
-    assert await state_store.load_aliases() == {}
-    state_store._client.put_object(Bucket=BUCKET, Key=_ALIASES_KEY, Body=b"not json")
-    assert await state_store.load_aliases() == {}
-    data = {"https://x/t/": {"https://x/s/": "旧名"}}
-    await state_store.save_aliases(data)
-    assert await state_store.load_aliases() == data

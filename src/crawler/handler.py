@@ -37,7 +37,6 @@ import httpx
 from aws_lambda_powertools import Logger
 
 from src.common.errors import CrawlerError, FetchTimeoutError, ParseError, S3AccessError
-from src.crawler.aliases import AliasRegistry
 from src.crawler.differ import DifferEngine, DiffResult
 from src.crawler.parser import ContentChunk, ContentParser
 from src.crawler.robots import USER_AGENT, RobotsTxtGuard
@@ -157,13 +156,12 @@ async def _crawl_url(
     guard: RobotsTxtGuard,
     parser: ContentParser,
     store: S3ContentStore,
-    aliases: AliasRegistry | None = None,
 ) -> tuple[list[ContentChunk], bytes, str | None]:
     """Fetch, parse, and store one URL.
 
-    Returns ``(chunks, raw_html_bytes, refresh_target)``. A redirect stub (a
-    meta refresh) yields no chunks and its target URL; any other page yields
-    its chunks, prefixed with the names of stubs that redirect to it.
+    Returns ``(chunks, raw_html_bytes, refresh_target)``. A redirect stub (an
+    immediate meta refresh with no body) is not indexed: it yields no chunks,
+    so the diff deletes any it had, and the URL it redirects to.
     """
     if not guard.is_allowed(url):
         logger.info("robots disallowed, skipping", extra={"url": url})
@@ -176,55 +174,15 @@ async def _crawl_url(
 
     target = parser.refresh_target(html, url)
     if target is not None:
-        logger.info("redirect stub, following", extra={"url": url, "target": target})
+        logger.info("redirect stub, not indexed", extra={"url": url, "target": target})
         return [], html, target
 
-    names = aliases.names_for(url) if aliases is not None else []
-    chunks = parser.parse(html, url, names)
+    chunks = parser.parse(html, url)
     url_hash = parser.compute_hash(url)
     for chunk in chunks:
         key = store.build_key(url_hash, chunk.chunk_id)
         await store.put(key, chunk.text)
     return chunks, html, None
-
-
-def _crawl_again(
-    urls: set[str], queue: deque[str], queued: set[str], visited: set[str]
-) -> None:
-    """Make sure each of ``urls`` is crawled (again) in this cycle.
-
-    Used for pages whose names changed: a page crawled earlier with the old
-    names is crawled once more so its chunks carry the new ones. A name changes
-    at most once per stub per crawl, so this cannot loop.
-    """
-    for url in urls:
-        if url in visited:
-            visited.discard(url)
-        elif url in queued:
-            continue
-        queue.append(url)
-        queued.add(url)
-
-
-def _follow_redirect_stub(
-    stub_url: str,
-    target: str,
-    name: str,
-    aliases: AliasRegistry,
-    allowed_hosts: set[str],
-    queue: deque[str],
-    queued: set[str],
-    visited: set[str],
-) -> None:
-    """Record a redirect stub's name for its target and make sure the target is crawled."""
-    norm = _normalize_url(target)
-    if norm == stub_url or httpx.URL(norm).host not in allowed_hosts:
-        _crawl_again(aliases.forget(stub_url), queue, queued, visited)
-        return
-    _crawl_again(aliases.record(stub_url, norm, name), queue, queued, visited)
-    if norm not in visited and norm not in queued:
-        queue.append(norm)
-        queued.add(norm)
 
 
 _EMBEDDER_BATCH_SIZE = 50  # ~300 KB per batch; Event invocation limit is 1 MB
@@ -286,18 +244,8 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     allowed_hosts: set[str] = {httpx.URL(u).host for u in seeds}
     queue, visited = await _load_state(state_store, seeds)
     queued: set[str] = set(queue)
-    try:
-        aliases = AliasRegistry(await state_store.load_aliases())
-        aliases_loaded = True
-    except S3AccessError:
-        # Without the stored names, saving would erase them: keep them as they are.
-        logger.exception("failed to load redirect aliases; not saving them this run")
-        aliases = AliasRegistry()
-        aliases_loaded = False
     guards: dict[str, RobotsTxtGuard] = {}
-    # Chunks per page: a page crawled twice in one run (see _follow_redirect_stub)
-    # keeps only its last chunks, so the diff never sees one chunk id twice.
-    page_chunks: dict[str, list[ContentChunk]] = {}
+    all_chunks: list[ContentChunk] = []
     crawled_url_hashes: set[str] = set()
     errors: list[str] = []
     crawled = 0
@@ -337,35 +285,16 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 continue
 
             try:
-                chunks, html, target = await _crawl_url(
-                    client, url, guard, parser, store, aliases
-                )
-                page_chunks[url] = chunks
+                chunks, html, target = await _crawl_url(client, url, guard, parser, store)
+                all_chunks.extend(chunks)
                 crawled += 1
                 crawled_url_hashes.add(parser.compute_hash(url))
 
+                # Enqueue discovered same-host links, and the page a stub redirects to.
+                links = parser.extract_links(html, url)
                 if target is not None:
-                    # The stub is not indexed (its old chunks are deleted by the
-                    # diff); its name goes to the target page instead.
-                    _follow_redirect_stub(
-                        url,
-                        target,
-                        parser.page_name(html),
-                        aliases,
-                        allowed_hosts,
-                        queue,
-                        queued,
-                        visited,
-                    )
-                    await asyncio.sleep(random.uniform(_MIN_DELAY_SECONDS, _MAX_DELAY_SECONDS))
-                    continue
-                if html:
-                    # A page that no longer redirects is not a stub any more:
-                    # the page that carried its name is crawled again without it.
-                    _crawl_again(aliases.forget(url), queue, queued, visited)
-
-                # Enqueue discovered same-host links.
-                for link in parser.extract_links(html, url):
+                    links.append(target)
+                for link in links:
                     norm = _normalize_url(link)
                     if (
                         httpx.URL(norm).host in allowed_hosts
@@ -391,13 +320,6 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         # Log but do not re-raise: the next invocation will simply fail to
         # resume and start a fresh cycle, same as today's behaviour.
         logger.exception("failed to save BFS state; next invocation will start a fresh cycle")
-    if aliases_loaded:
-        try:
-            await state_store.save_aliases(aliases.to_dict())
-        except S3AccessError:
-            logger.exception("failed to save redirect aliases")
-
-    all_chunks = [chunk for chunks in page_chunks.values() for chunk in chunks]
 
     result = await differ.diff(all_chunks, crawled_url_hashes)
     await differ.commit(result)

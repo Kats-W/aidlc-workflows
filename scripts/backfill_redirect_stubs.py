@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""One-off: replace redirect-stub chunks with their targets, carrying the stub names.
+"""One-off: delete redirect-stub chunks and index the pages they redirect to.
 
 Before the crawler followed ``<meta http-equiv="refresh">``, every redirect stub
 was indexed as one chunk holding nothing but its title (e.g. 「au PAY 連携優遇
@@ -9,24 +9,23 @@ question naming the old page but gives the model nothing to answer from.
 This script does once what the fixed crawler now does on every crawl:
 
   1. Find candidate stubs: pages stored as a single short chunk.
-  2. Fetch each one; a page with a meta refresh to the same host is a stub.
-  3. Record the stub's name for its target (``_state/aliases.json``, the same
-     registry the crawler reads).
-  4. Re-fetch each target and re-chunk it with the names prefixed.
-  5. Through the embedder Lambda, upsert the target chunks and delete the stub
-     chunks (this also patches the vector cache); mirror the same changes in
-     the ContentDiff table and the S3 chunk text.
+  2. Fetch each one; a page with an immediate meta refresh and no body is a
+     stub. Follow chains to the page that holds content.
+  3. Through the embedder Lambda, index each such page on an allowed host that
+     is not stored yet, and delete the stub chunks (this also patches the
+     vector cache); mirror the same changes in the ContentDiff table and the
+     S3 chunk text.
 
 The embedder is invoked synchronously, one batch at a time, so concurrent
 patches cannot overwrite each other's vector-cache update. Do not run this
-while the crawler runs: both write ``_state/aliases.json``.
+while the crawler runs: both patch the vector cache.
 
 Dry-run by default; pass --apply to write.
 
     export AWS_REGION=ap-northeast-1
-    uv run python scripts/backfill_redirect_aliases.py            # report only
-    uv run python scripts/backfill_redirect_aliases.py --dump=out.json  # and save findings
-    uv run python scripts/backfill_redirect_aliases.py --apply
+    uv run python scripts/backfill_redirect_stubs.py            # report only
+    uv run python scripts/backfill_redirect_stubs.py --dump=out.json  # and save findings
+    uv run python scripts/backfill_redirect_stubs.py --apply
 """
 
 from __future__ import annotations
@@ -43,12 +42,10 @@ import httpx
 from botocore.config import Config
 
 from src.common.errors import ParseError
-from src.crawler.aliases import MAX_HOPS, AliasRegistry
 from src.crawler.handler import _HTML_CONTENT_TYPES, _normalize_url
 from src.crawler.parser import ContentChunk, ContentParser
 from src.crawler.robots import USER_AGENT
 from src.crawler.s3_store import S3ContentStore
-from src.crawler.state_store import CrawlStateStore
 
 PREFIX = "au-jibun-bank-dev"
 VECTOR_STORE = f"{PREFIX}-vector-store"
@@ -60,6 +57,8 @@ ALLOWED_HOSTS = frozenset({"www.jibunbank.co.jp", "help.jibunbank.co.jp"})
 #: A stub's only chunk is its title; real single-chunk pages are far longer.
 STUB_MAX_CHARS = 200
 EMBED_BATCH = 50
+#: Most redirects followed from one stub (guards against loops).
+MAX_HOPS = 10
 SCAN_SEGMENTS = 8
 _CFG = Config(retries={"max_attempts": 15, "mode": "adaptive"})
 
@@ -106,9 +105,9 @@ def _variants(url: str) -> list[str]:
 
 
 async def _collect(
-    pages: dict[str, list[tuple[str, int]]], parser: ContentParser, registry: AliasRegistry
+    pages: dict[str, list[tuple[str, int]]], parser: ContentParser
 ) -> tuple[list[str], dict[str, list[ContentChunk]], list[str]]:
-    """Return ``(stub chunk ids, {final page: chunks}, notes)`` and fill ``registry``."""
+    """Return ``(stub chunk ids, {unindexed final page: chunks}, notes)``."""
     candidates = sorted(
         url for url, chunks in pages.items() if len(chunks) == 1 and chunks[0][1] <= STUB_MAX_CHARS
     )
@@ -147,17 +146,17 @@ async def _collect(
                     stub_ids.update(cid for cid, _ in pages.get(key, []))
                 if httpx.URL(norm).host not in ALLOWED_HOSTS:
                     notes.append(f"other host, stub only deleted: {url} -> {norm}")
-                    registry.forget(url)
                     break
-                registry.record(url, norm, parser.page_name(html))
                 url = norm
+            else:
+                notes.append(f"redirect chain too long, stub only deleted: {start}")
         print(f"redirect stub chunks: {len(stub_ids)}; final pages: {len(finals)}")
 
-    # Parse only after every name is known: chains can add names late.
+    # A page already stored is kept current by the routine crawl.
     target_chunks: dict[str, list[ContentChunk]] = {}
-    for final in sorted(finals):
+    for final in sorted(f for f in finals if not any(v in pages for v in _variants(f))):
         try:
-            target_chunks[final] = parser.parse(html_of[final], final, registry.names_for(final))
+            target_chunks[final] = parser.parse(html_of[final], final)
         except ParseError:
             notes.append(f"final page has no text, stubs only deleted: {final}")
     return sorted(stub_ids), target_chunks, notes
@@ -177,30 +176,17 @@ def _payload_item(chunk: ContentChunk) -> dict[str, object]:
 def _apply(
     stub_ids: list[str],
     target_chunks: dict[str, list[ContentChunk]],
-    pages: dict[str, list[tuple[str, int]]],
-    registry: AliasRegistry,
 ) -> None:
     """Write in an order a rerun can recover from.
 
-    Aliases first, then each upsert batch with its ContentDiff and S3 writes,
-    and the deletions last: if anything fails midway, the stubs are still
-    stored, so a rerun finds them again and redoes the (idempotent) upserts.
+    Each upsert batch with its ContentDiff and S3 writes first, the deletions
+    last: if anything fails midway, the stubs are still stored, so a rerun
+    finds them again and redoes the (idempotent) upserts.
     """
     upserts = [c for chunks in target_chunks.values() for c in chunks]
-    new_ids = {c.chunk_id for c in upserts}
-    # Stale chunks of a final page: a shorter page now, or an old http:// copy.
-    stale = {
-        cid
-        for url in target_chunks
-        for key in _variants(url)
-        for cid, _ in pages.get(key, [])
-        if cid not in new_ids
-    }
-    deletes = sorted(set(stub_ids) | stale)
+    deletes = list(stub_ids)
 
     s3 = boto3.client("s3")
-    asyncio.run(CrawlStateStore(bucket=CONTENT_BUCKET, client=s3).save_aliases(registry.to_dict()))
-    print("aliases saved")
 
     lam = boto3.client("lambda", config=Config(read_timeout=900, retries={"max_attempts": 0}))
     diff = boto3.resource("dynamodb", config=_CFG).Table(CONTENT_DIFF)
@@ -253,22 +239,19 @@ def _apply(
 def main() -> None:
     apply = "--apply" in sys.argv
     parser = ContentParser()
-    state = CrawlStateStore(bucket=CONTENT_BUCKET)
-    registry = AliasRegistry(asyncio.run(state.load_aliases()))
     pages = _scan()
     print(f"pages: {len(pages)}, chunks: {sum(len(v) for v in pages.values())}")
-    stub_ids, target_chunks, notes = asyncio.run(_collect(pages, parser, registry))
+    stub_ids, target_chunks, notes = asyncio.run(_collect(pages, parser))
     for note in notes:
         print("  note:", note)
     for target, chunks in sorted(target_chunks.items())[:20]:
-        print(f"  {target}: {len(chunks)} chunks, names {registry.names_for(target)}")
+        print(f"  to index: {target}: {len(chunks)} chunks")
     dump = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--dump=")), None)
     if dump:
         with open(dump, "w", encoding="utf-8") as f:
             json.dump(
                 {
                     "stub_ids": stub_ids,
-                    "aliases": registry.to_dict(),
                     "targets": {
                         t: [_payload_item(c) for c in cs] for t, cs in target_chunks.items()
                     },
@@ -279,7 +262,7 @@ def main() -> None:
     if not apply:
         print("dry run: pass --apply to write")
         return
-    _apply(stub_ids, target_chunks, pages, registry)
+    _apply(stub_ids, target_chunks)
 
 
 if __name__ == "__main__":

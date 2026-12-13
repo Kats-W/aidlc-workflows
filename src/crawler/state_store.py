@@ -22,14 +22,11 @@ from aws_lambda_powertools import Logger
 from botocore.exceptions import ClientError
 
 from src.common.errors import S3AccessError
-from src.crawler.aliases import AliasMap
 
 logger = Logger()
 
 #: Object key under which the BFS state JSON document is stored.
 _STATE_KEY = "_state/bfs_state.json"
-#: Object key of the redirect-stub names (see :mod:`src.crawler.aliases`).
-_ALIASES_KEY = "_state/aliases.json"
 
 
 class CrawlStateStore:
@@ -92,46 +89,3 @@ class CrawlStateStore:
         logger.info(
             "BFS state saved", extra={"queue_size": len(queue), "visited_size": len(visited)}
         )
-
-    async def load_aliases(self) -> AliasMap:
-        """Return the persisted redirect-stub names, or ``{}`` if absent or invalid."""
-
-        def _load() -> AliasMap:
-            try:
-                response = self._client.get_object(Bucket=self._bucket, Key=_ALIASES_KEY)
-            except ClientError as exc:
-                code = exc.response.get("Error", {}).get("Code", "")
-                if code in ("NoSuchKey", "404"):
-                    return {}
-                raise S3AccessError("failed to load redirect aliases") from exc
-            try:
-                data = json.loads(response["Body"].read().decode("utf-8"))
-            except json.JSONDecodeError:
-                logger.warning("redirect alias object is corrupt; starting empty")
-                return {}
-            if not isinstance(data, dict):
-                return {}
-            return {
-                str(target): {str(stub): str(name) for stub, name in stubs.items()}
-                for target, stubs in data.items()
-                if isinstance(stubs, dict)
-            }
-
-        return await asyncio.to_thread(_load)
-
-    async def save_aliases(self, aliases: AliasMap) -> None:
-        """Persist the redirect-stub names for later invocations and cycles."""
-
-        def _save() -> None:
-            body = json.dumps(aliases, ensure_ascii=False, sort_keys=True).encode("utf-8")
-            try:
-                self._client.put_object(
-                    Bucket=self._bucket,
-                    Key=_ALIASES_KEY,
-                    Body=body,
-                    ContentType="application/json",
-                )
-            except ClientError as exc:
-                raise S3AccessError("failed to save redirect aliases") from exc
-
-        await asyncio.to_thread(_save)

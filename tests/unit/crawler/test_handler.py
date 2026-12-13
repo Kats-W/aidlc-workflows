@@ -127,66 +127,6 @@ def test_invoke_embedder_batches_upserts(monkeypatch) -> None:  # type: ignore[n
     assert "rebuildCache" not in payloads[1]
 
 
-def _follow(stub: str, target: str, reg, visited: set[str], queue: deque[str] | None = None):  # type: ignore[no-untyped-def]
-    from src.crawler.handler import _follow_redirect_stub
-
-    q: deque[str] = queue if queue is not None else deque()
-    queued: set[str] = set(q)
-    _follow_redirect_stub(
-        stub, target, "旧名", reg, {"www.jibunbank.co.jp"}, q, queued, visited
-    )
-    return q
-
-
-def test_redirect_stub_enqueues_its_target_with_the_name() -> None:
-    from src.crawler.aliases import AliasRegistry
-
-    reg = AliasRegistry()
-    q = _follow(
-        "https://www.jibunbank.co.jp/program/ginpay/",
-        "http://www.jibunbank.co.jp/landing/kinri_up_tokuten/?x=1",
-        reg,
-        set(),
-    )
-    assert list(q) == ["https://www.jibunbank.co.jp/landing/kinri_up_tokuten/"]
-    assert reg.names_for("https://www.jibunbank.co.jp/landing/kinri_up_tokuten/") == ["旧名"]
-
-
-def test_target_crawled_before_the_new_name_is_crawled_again_once() -> None:
-    from src.crawler.aliases import AliasRegistry
-
-    target = "https://www.jibunbank.co.jp/landing/t/"
-    reg = AliasRegistry()
-    visited = {target}
-    q = _follow("https://www.jibunbank.co.jp/s/", target, reg, visited)
-    assert list(q) == [target] and target not in visited
-    visited.add(target)
-    q2 = _follow("https://www.jibunbank.co.jp/s/", target, reg, visited)
-    assert list(q2) == []  # same name again: no second re-crawl
-
-
-def test_stub_that_stops_redirecting_sends_its_old_target_back_to_the_queue() -> None:
-    from src.crawler.aliases import AliasRegistry
-    from src.crawler.handler import _crawl_again
-
-    site = "https://www.jibunbank.co.jp"
-    reg = AliasRegistry({f"{site}/t/": {f"{site}/s/": "旧名"}})
-    q: deque[str] = deque()
-    visited = {f"{site}/t/"}
-    _crawl_again(reg.forget(f"{site}/s/"), q, set(), visited)
-    assert list(q) == [f"{site}/t/"] and not visited
-
-
-def test_redirect_to_another_host_is_not_followed() -> None:
-    from src.crawler.aliases import AliasRegistry
-
-    site = "https://www.jibunbank.co.jp"
-    reg = AliasRegistry({f"{site}/t/": {f"{site}/s/": "旧"}})
-    q = _follow("https://www.jibunbank.co.jp/s/", "https://other.example/x/", reg, set())
-    # Not followed; the page that carried the name is crawled again without it.
-    assert list(q) == [f"{site}/t/"] and reg.to_dict() == {}
-
-
 async def test_crawl_url_returns_the_target_of_a_stub_and_stores_nothing() -> None:
     from unittest.mock import AsyncMock
 
@@ -206,23 +146,3 @@ async def test_crawl_url_returns_the_target_of_a_stub_and_stores_nothing() -> No
     assert chunks == [] and html == stub
     assert target == "https://www.jibunbank.co.jp/t/"
     store.put.assert_not_called()
-
-
-async def test_crawl_url_prefixes_names_on_a_target() -> None:
-    from unittest.mock import AsyncMock
-
-    from src.crawler.aliases import AliasRegistry
-    from src.crawler.handler import _crawl_url
-    from src.crawler.parser import ContentParser
-
-    site = "https://www.jibunbank.co.jp"
-    reg = AliasRegistry({f"{site}/t/": {f"{site}/s/": "旧名"}})
-    page = "<html><body>本文</body></html>".encode()
-    guard = MagicMock(is_allowed=MagicMock(return_value=True))
-    store = MagicMock(put=AsyncMock(), build_key=MagicMock(return_value="k"))
-    with patch("src.crawler.handler._fetch", AsyncMock(return_value=(page, "text/html"))):
-        chunks, _, target = await _crawl_url(
-            MagicMock(), "https://www.jibunbank.co.jp/t/", guard, ContentParser(), store, reg
-        )
-    assert target is None
-    assert chunks[0].text.startswith("【このページで案内している旧ページ】旧名\n")
