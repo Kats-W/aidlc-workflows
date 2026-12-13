@@ -210,6 +210,12 @@ body {
   50% { opacity: 1; }
 }
 
+/* The bubble keeps line breaks for plain text (pre-wrap), but react-markdown puts a newline
+   text node between block elements, which pre-wrap would show as extra blank lines. */
+.markdown {
+  white-space: normal;
+}
+
 .markdown > :first-child {
   margin-top: 0;
 }
@@ -242,6 +248,28 @@ body {
 
 .markdown a {
   color: #2563eb;
+}
+
+.markdown table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 8px 0;
+  font-size: 14px;
+}
+
+.markdown th,
+.markdown td {
+  border: 1px solid #d9dce1;
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.markdown th {
+  background: #f0f1f3;
+  font-weight: 700;
 }
 
 .markdown code {

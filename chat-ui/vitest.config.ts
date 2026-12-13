@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config';
 
-// Unit tests for the browser-side chat clients. They run in Node with fetch,
+// Unit tests for the browser-side chat clients and the answer markdown. They run in Node with fetch,
 // WebSocket and timers replaced by fakes, so no DOM environment is needed.
 export default defineConfig({
   test: {
