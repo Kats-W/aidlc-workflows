@@ -75,9 +75,13 @@ def _in_tax_note(text: str, match: re.Match[str], end: date) -> bool:
 #: standing program says 「2026年3月1日～2026年8月31日までに口座開設された
 #: お客さまはこちら」, sending earlier customers to the old version. Only this
 #: cross-reference is skipped. Broader customer wording (…したお客さま が対象)
-#: is how campaigns state their own period, so it still counts.
-_CROSS_REFERENCE = re.compile(r"^[^。\n]{0,30}?(?:お客さま|方)は(?:こちら|以下)")
-_CROSS_REFERENCE_WINDOW = 40
+#: is how campaigns state their own period, so it still counts, and so does a
+#: campaign period followed by a link label such as 「対象となる方はこちら」: the
+#: period must qualify the customer (「…までに／に …された方は」).
+_CROSS_REFERENCE = re.compile(
+    r"^\s*(?:まで)?に[^。！？!?\n]{0,40}?(?:され|し|いただい)た\s*(?:お客さま|方)\s*は\s*(?:こちら|以下)"
+)
+_CROSS_REFERENCE_WINDOW = 70
 
 
 def _is_cross_reference(text: str, match: re.Match[str]) -> bool:

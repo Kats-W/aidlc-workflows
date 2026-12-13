@@ -104,6 +104,30 @@ def test_customer_wording_without_a_cross_reference_still_counts(text: str) -> N
     assert has_expired(text, TODAY)
 
 
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "までに口座開設されたお客さまはこちらをご確認ください。",
+        "までに口座開設されたお客さまは こちら",  # a link split off by the crawler
+        "に新規でauじぶん銀行の口座を開設された方は以下をご確認ください。",
+    ],
+)
+def test_cross_reference_wordings(tail: str) -> None:
+    assert period_end_dates("2026年3月1日～2026年8月31日" + tail) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A campaign period followed by a link label is the campaign's own period.
+        "キャンペーン期間：2025年10月1日～2025年12月31日 対象となる方はこちら",
+        "2025年10月1日～2025年12月31日！ 口座開設がまだの方はこちら",
+    ],
+)
+def test_link_label_after_a_campaign_period_does_not_hide_it(text: str) -> None:
+    assert period_end_dates(text) == [date(2025, 12, 31)]
+
+
 def test_cross_reference_must_follow_the_period_in_the_same_sentence() -> None:
     text = (
         "キャンペーン期間：2026年8月3日～2026年9月30日\n"
