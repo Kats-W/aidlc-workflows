@@ -137,3 +137,58 @@ def test_extract_links_empty_on_bad_html() -> None:
     # Should not raise even on garbage input.
     links = parser.extract_links("", BASE)
     assert isinstance(links, list)
+
+
+_STUB = (
+    "<html><head><title>au PAY 連携優遇プログラム | auじぶん銀行</title>"
+    '<meta http-equiv="refresh" content="0; url=/landing/kinri_up_tokuten/">'
+    "</head><body><script>ga()</script></body></html>"
+)
+
+
+def test_refresh_target_resolves_a_relative_url() -> None:
+    target = ContentParser().refresh_target(_STUB, "https://www.jibunbank.co.jp/program/ginpay/")
+    assert target == "https://www.jibunbank.co.jp/landing/kinri_up_tokuten/"
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        '<meta http-equiv="Refresh" content="0;URL=\'https://x/a/#top\'">',
+        '<meta HTTP-EQUIV="refresh" content="1; url = https://x/a/">',
+        '<meta http-equiv="refresh" content="0,url=https://x/a/">',
+    ],
+)
+def test_refresh_target_variants(meta: str) -> None:
+    assert ContentParser().refresh_target(f"<html><head>{meta}</head></html>", "https://x/") == (
+        "https://x/a/"
+    )
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<html><head><title>t</title></head><body>本文</body></html>",
+        '<html><head><meta http-equiv="refresh" content="300"></head></html>',  # reload only
+        # A timed refresh is a notice, not a redirect.
+        '<html><head><meta http-equiv="refresh" content="300; url=/later/"></head></html>',
+        # A short notice before a redirect is page content, not a stub.
+        '<html><head><meta http-equiv="refresh" content="3; url=/next/"></head>'
+        "<body>手続きが完了しました。3秒後に移動します。</body></html>",
+        '<html><head><meta http-equiv="refresh" content="0; noturl=/x/"></head></html>',
+        # A page with content stays a page even if it refreshes.
+        '<html><head><meta http-equiv="refresh" content="0; url=/x/"></head><body>'
+        + "本文" * 200
+        + "</body></html>",
+        '<html><head><meta http-equiv="refresh" content="0; url=javascript:x()"></head></html>',
+    ],
+)
+def test_refresh_target_none_for_ordinary_pages(html: str) -> None:
+    assert ContentParser().refresh_target(html, "https://x/") is None
+
+
+def test_refresh_target_keeps_spaces_inside_a_quoted_url() -> None:
+    html = (
+        '<html><head><meta http-equiv="refresh" content="0; URL=\'next page.html\'"></head></html>'
+    )
+    assert ContentParser().refresh_target(html, "https://x/d/") == "https://x/d/next page.html"

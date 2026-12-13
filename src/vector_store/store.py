@@ -178,13 +178,14 @@ class VectorStore:
 
     _PARALLEL_SCAN_SEGMENTS: int = 8
 
-    async def scan_all(self) -> list[dict[str, Any]]:
+    async def scan_all(self, consistent: bool = False) -> list[dict[str, Any]]:
         """Scan every item, returning embedding/sourceUrl/chunkId.
 
         Uses the low-level DynamoDB client with a :class:`_FloatDeserializer`
         so embedding Numbers deserialize directly to ``float`` instead of
         ``Decimal``, and a parallel scan (8 segments) to stay within the
-        Lambda timeout at corpus scale (100K+ items).
+        Lambda timeout at corpus scale (100K+ items). ``consistent`` asks for a
+        strongly consistent read, so writes made just before are seen.
         """
 
         deserializer = _FloatDeserializer()
@@ -200,6 +201,7 @@ class VectorStore:
                     "ProjectionExpression": "chunkId, sourceUrl, embedding",
                     "Segment": segment,
                     "TotalSegments": self._PARALLEL_SCAN_SEGMENTS,
+                    "ConsistentRead": consistent,
                 }
                 while True:
                     response = self._client.scan(**kwargs)

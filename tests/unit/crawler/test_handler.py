@@ -125,3 +125,43 @@ def test_invoke_embedder_batches_upserts(monkeypatch) -> None:  # type: ignore[n
     assert len(payloads[1]["upsert"]) == 1
     assert "rebuildCache" not in payloads[0]
     assert "rebuildCache" not in payloads[1]
+
+
+async def test_crawl_url_returns_the_target_of_a_stub_and_stores_nothing() -> None:
+    from unittest.mock import AsyncMock
+
+    from src.crawler.handler import _crawl_url
+    from src.crawler.parser import ContentParser
+
+    stub = (
+        b'<html><head><title>t</title><meta http-equiv="refresh" content="0; url=/t/">'
+        b"</head></html>"
+    )
+    guard = MagicMock(is_allowed=MagicMock(return_value=True))
+    store = MagicMock(put=AsyncMock())
+    with patch(
+        "src.crawler.handler._fetch",
+        AsyncMock(return_value=(stub, "text/html", "https://www.jibunbank.co.jp/s/")),
+    ):
+        chunks, html, target = await _crawl_url(
+            MagicMock(), "https://www.jibunbank.co.jp/s/", guard, ContentParser(), store
+        )
+    assert chunks == [] and html == stub
+    assert target == "https://www.jibunbank.co.jp/t/"
+    store.put.assert_not_called()
+
+
+async def test_crawl_url_resolves_a_stub_target_against_the_url_after_http_redirects() -> None:
+    from unittest.mock import AsyncMock
+
+    from src.crawler.handler import _crawl_url
+    from src.crawler.parser import ContentParser
+
+    stub = b'<html><head><meta http-equiv="refresh" content="0; url=final.html"></head></html>'
+    guard = MagicMock(is_allowed=MagicMock(return_value=True))
+    moved = "https://www.jibunbank.co.jp/dir/stub.html"
+    with patch("src.crawler.handler._fetch", AsyncMock(return_value=(stub, "text/html", moved))):
+        _, _, target = await _crawl_url(
+            MagicMock(), "https://www.jibunbank.co.jp/old", guard, ContentParser(), MagicMock()
+        )
+    assert target == "https://www.jibunbank.co.jp/dir/final.html"

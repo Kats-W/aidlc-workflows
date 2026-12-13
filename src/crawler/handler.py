@@ -132,8 +132,8 @@ async def _load_state(
     return _initial_state(loaded, seeds)
 
 
-async def _fetch(client: httpx.AsyncClient, url: str) -> tuple[bytes, str]:
-    """Fetch a single URL's raw body bytes and Content-Type.
+async def _fetch(client: httpx.AsyncClient, url: str) -> tuple[bytes, str, str]:
+    """Fetch a single URL's raw body bytes, Content-Type and URL after HTTP redirects.
 
     Returns raw bytes (not ``response.text``) so the parser's BeautifulSoup can
     detect the page encoding from its ``<meta charset>``. Some legacy sections
@@ -147,7 +147,7 @@ async def _fetch(client: httpx.AsyncClient, url: str) -> tuple[bytes, str]:
         response.raise_for_status()
     except httpx.HTTPError as exc:
         raise FetchTimeoutError(f"failed to fetch {url}") from exc
-    return response.content, response.headers.get("content-type", "")
+    return response.content, response.headers.get("content-type", ""), str(response.url)
 
 
 async def _crawl_url(
@@ -156,23 +156,34 @@ async def _crawl_url(
     guard: RobotsTxtGuard,
     parser: ContentParser,
     store: S3ContentStore,
-) -> tuple[list[ContentChunk], bytes]:
-    """Fetch, parse, and store one URL. Returns (chunks, raw_html_bytes)."""
+) -> tuple[list[ContentChunk], bytes, str | None]:
+    """Fetch, parse, and store one URL.
+
+    Returns ``(chunks, raw_html_bytes, refresh_target)``. A redirect stub (an
+    immediate meta refresh with no body) is not indexed: it yields no chunks,
+    so the diff deletes any it had, and the URL it redirects to.
+    """
     if not guard.is_allowed(url):
         logger.info("robots disallowed, skipping", extra={"url": url})
-        return [], b""
+        return [], b"", None
 
-    html, content_type = await _fetch(client, url)
+    html, content_type, final_url = await _fetch(client, url)
     if not any(ct in content_type.lower() for ct in _HTML_CONTENT_TYPES):
         logger.info("non-HTML content, skipping", extra={"url": url, "content_type": content_type})
-        return [], b""
+        return [], b"", None
+
+    # Resolve against the URL after any HTTP redirect, as a browser does.
+    target = parser.refresh_target(html, final_url)
+    if target is not None:
+        logger.info("redirect stub, not indexed", extra={"url": url, "target": target})
+        return [], html, target
 
     chunks = parser.parse(html, url)
     url_hash = parser.compute_hash(url)
     for chunk in chunks:
         key = store.build_key(url_hash, chunk.chunk_id)
         await store.put(key, chunk.text)
-    return chunks, html
+    return chunks, html, None
 
 
 _EMBEDDER_BATCH_SIZE = 50  # ~300 KB per batch; Event invocation limit is 1 MB
@@ -275,13 +286,16 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 continue
 
             try:
-                chunks, html = await _crawl_url(client, url, guard, parser, store)
+                chunks, html, target = await _crawl_url(client, url, guard, parser, store)
                 all_chunks.extend(chunks)
                 crawled += 1
                 crawled_url_hashes.add(parser.compute_hash(url))
 
-                # Enqueue discovered same-host links.
-                for link in parser.extract_links(html, url):
+                # Enqueue discovered same-host links, and the page a stub redirects to.
+                links = parser.extract_links(html, url)
+                if target is not None:
+                    links.append(target)
+                for link in links:
                     norm = _normalize_url(link)
                     if (
                         httpx.URL(norm).host in allowed_hosts

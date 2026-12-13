@@ -26,6 +26,14 @@ DEFAULT_MAX_CHARS: int = 1500
 DEFAULT_OVERLAP_CHARS: int = 200
 #: HTML elements whose contents are never part of the body text.
 _NON_CONTENT_TAGS: tuple[str, ...] = ("script", "style", "noscript", "nav", "footer", "header")
+#: The URL in a meta refresh ``content`` such as ``0; url=/landing/x/``.
+_REFRESH = re.compile(
+    r"^\s*(\d+(?:\.\d+)?)\s*[;,]\s*url\s*=\s*(?:'([^']*)'|\"([^\"]*)\"|(\S+))", re.IGNORECASE
+)
+#: A refresh slower than this may show a short notice first, so it is not a stub.
+_REFRESH_MAX_DELAY_S = 1.0
+#: A page with more body text than this is a real page even if it refreshes.
+_STUB_MAX_BODY_CHARS = 200
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +122,43 @@ class ContentParser:
             if parsed.scheme in ("http", "https"):
                 links.append(parsed._replace(fragment="").geturl())
         return links
+
+    def refresh_target(self, html: bytes | str, base_url: str) -> str | None:
+        """Return the absolute URL a ``<meta http-equiv="refresh">`` sends to, or None.
+
+        Such a page is a redirect stub: it has a title but no body, and the
+        browser moves on to the target at once. ``httpx`` follows only HTTP
+        redirects, so the crawler must follow this one itself. A page is a stub
+        only if the refresh is (nearly) immediate and the body has almost no
+        text: a delayed refresh or a page with content is indexed as usual.
+        """
+        try:
+            soup = BeautifulSoup(html, "html.parser")
+        except Exception:
+            return None
+        for meta in soup.find_all("meta"):
+            if str(meta.get("http-equiv", "")).strip().lower() != "refresh":
+                continue
+            match = _REFRESH.search(str(meta.get("content", "")))
+            if not match or float(match.group(1)) > _REFRESH_MAX_DELAY_S:
+                continue
+            if len(self._body_text(soup)) > _STUB_MAX_BODY_CHARS:
+                return None
+            raw = next(g for g in match.groups()[1:] if g is not None)
+            target = urljoin(base_url, raw.strip())
+            parsed = urlparse(target)
+            if parsed.scheme in ("http", "https"):
+                return str(parsed._replace(fragment="").geturl())
+        return None
+
+    @staticmethod
+    def _body_text(soup: BeautifulSoup) -> str:
+        body = soup.body
+        if body is None:
+            return ""
+        for tag in body(list(_NON_CONTENT_TAGS)):
+            tag.decompose()
+        return re.sub(r"[\s　]+", "", body.get_text())
 
     def _extract_title(self, html: bytes | str) -> str:
         """Return the page's <title> text (collapsed whitespace), or ""."""
