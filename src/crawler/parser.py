@@ -27,7 +27,9 @@ DEFAULT_OVERLAP_CHARS: int = 200
 #: HTML elements whose contents are never part of the body text.
 _NON_CONTENT_TAGS: tuple[str, ...] = ("script", "style", "noscript", "nav", "footer", "header")
 #: The URL in a meta refresh ``content`` such as ``0; url=/landing/x/``.
-_REFRESH = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*[;,]\s*url\s*=\s*(\S+)", re.IGNORECASE)
+_REFRESH = re.compile(
+    r"^\s*(\d+(?:\.\d+)?)\s*[;,]\s*url\s*=\s*(?:'([^']*)'|\"([^\"]*)\"|(\S+))", re.IGNORECASE
+)
 #: A refresh slower than this may show a short notice first, so it is not a stub.
 _REFRESH_MAX_DELAY_S = 1.0
 #: A page with more body text than this is a real page even if it refreshes.
@@ -142,7 +144,8 @@ class ContentParser:
                 continue
             if len(self._body_text(soup)) > _STUB_MAX_BODY_CHARS:
                 return None
-            target = urljoin(base_url, match.group(2).strip().strip("'\""))
+            raw = next(g for g in match.groups()[1:] if g is not None)
+            target = urljoin(base_url, raw.strip())
             parsed = urlparse(target)
             if parsed.scheme in ("http", "https"):
                 return str(parsed._replace(fragment="").geturl())

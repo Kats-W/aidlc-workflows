@@ -185,3 +185,10 @@ def test_refresh_target_variants(meta: str) -> None:
 )
 def test_refresh_target_none_for_ordinary_pages(html: str) -> None:
     assert ContentParser().refresh_target(html, "https://x/") is None
+
+
+def test_refresh_target_keeps_spaces_inside_a_quoted_url() -> None:
+    html = (
+        '<html><head><meta http-equiv="refresh" content="0; URL=\'next page.html\'"></head></html>'
+    )
+    assert ContentParser().refresh_target(html, "https://x/d/") == "https://x/d/next page.html"
