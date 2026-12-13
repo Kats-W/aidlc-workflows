@@ -137,3 +137,63 @@ def test_extract_links_empty_on_bad_html() -> None:
     # Should not raise even on garbage input.
     links = parser.extract_links("", BASE)
     assert isinstance(links, list)
+
+
+_STUB = (
+    '<html><head><title>au PAY 連携優遇プログラム | auじぶん銀行</title>'
+    '<meta http-equiv="refresh" content="0; url=/landing/kinri_up_tokuten/">'
+    "</head><body><script>ga()</script></body></html>"
+)
+
+
+def test_refresh_target_resolves_a_relative_url() -> None:
+    target = ContentParser().refresh_target(_STUB, "https://www.jibunbank.co.jp/program/ginpay/")
+    assert target == "https://www.jibunbank.co.jp/landing/kinri_up_tokuten/"
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        '<meta http-equiv="Refresh" content="0;URL=\'https://x/a/#top\'">',
+        '<meta HTTP-EQUIV="refresh" content="3; url = https://x/a/">',
+    ],
+)
+def test_refresh_target_variants(meta: str) -> None:
+    assert ContentParser().refresh_target(f"<html><head>{meta}</head></html>", "https://x/") == (
+        "https://x/a/"
+    )
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<html><head><title>t</title></head><body>本文</body></html>",
+        '<html><head><meta http-equiv="refresh" content="300"></head></html>',  # reload only
+        '<html><head><meta http-equiv="refresh" content="0; url=javascript:x()"></head></html>',
+    ],
+)
+def test_refresh_target_none_for_ordinary_pages(html: str) -> None:
+    assert ContentParser().refresh_target(html, "https://x/") is None
+
+
+def test_page_name_drops_the_site_suffix() -> None:
+    assert ContentParser().page_name(_STUB) == "au PAY 連携優遇プログラム"
+
+
+def test_aliases_prefix_every_chunk_and_change_the_hash() -> None:
+    html = "<html><body>" + "あ" * 4000 + "</body></html>"
+    parser = ContentParser()
+    plain = parser.parse(html, "https://x/")
+    named = parser.parse(html, "https://x/", ["au PAY 連携優遇プログラム"])
+    assert len(named) == len(plain) > 1
+    for p, n in zip(plain, named, strict=True):
+        assert n.text == "【このページで案内している旧ページ】au PAY 連携優遇プログラム\n" + p.text
+        assert n.content_hash != p.content_hash
+
+
+def test_alias_order_does_not_change_the_text() -> None:
+    html = "<html><body>本文</body></html>"
+    parser = ContentParser()
+    assert parser.parse(html, "https://x/", ["B", "A"])[0].text == (
+        parser.parse(html, "https://x/", ["A", "B", " "])[0].text
+    )
