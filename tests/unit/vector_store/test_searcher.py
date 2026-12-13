@@ -312,3 +312,20 @@ async def test_search_fills_top_k_past_dropped_candidates() -> None:
     s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
     hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY)
     assert [h.chunk_id for h in hits] == ["a", "b"]
+
+
+async def test_search_judges_a_time_bound_page_on_all_its_chunks() -> None:
+    # The period is only in the page's first chunk; the chunk that matches the
+    # query has no date. The whole page has ended, so neither is returned.
+    page = "https://x/campaign/2021/winter/"
+    items = _corpus(
+        ("head", page, "冬のキャンペーン 2021年12月1日～2022年1月31日", [0.0, 0.0, 1.0]),
+        ("detail", page, "特典の詳細", [1.0, 0.0, 0.0]),
+        ("rate", "https://x/products/yen_deposit/", "金利", [0.7, 0.3, 0.0]),
+    )
+    store = _store_with(items)
+    s = CosineSimilaritySearcher(store)  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY)
+    assert [h.chunk_id for h in hits] == ["rate"]
+    read = store.batch_get_texts.call_args.args[0]  # type: ignore[attr-defined]
+    assert "head" in read and len(read) == len(set(read))

@@ -51,3 +51,13 @@ def test_is_time_bound() -> None:
     for url in ("https://x/campaign/2026/a/", "https://x/program/a/", "https://x/pc/landing/a/", "https://x/fair/a/"):
         assert is_time_bound(url)
     assert not is_time_bound("https://x/products/yen_deposit/")
+
+
+def test_tax_note_deadline_is_not_an_offer_period() -> None:
+    # Boilerplate on every deposit page; it must not make an old offer current.
+    text = (
+        "実施期間 2012年12月1日～2013年1月31日 利息には「復興特別所得税」が課されることで、"
+        "2037年12月31日まで、20.315％の源泉分離課税が適用されます。"
+    )
+    assert period_end_dates(text) == [date(2013, 1, 31)]
+    assert has_expired(text, TODAY)

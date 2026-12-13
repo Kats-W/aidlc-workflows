@@ -70,6 +70,10 @@ _SOURCE_WEIGHT_RULES: tuple[tuple[str, float], ...] = (
 )
 
 
+#: Chunks of one time-bound page read to find its period (bounds the extra reads).
+MAX_PAGE_CHUNKS_FOR_PERIOD: int = 40
+
+
 def source_weight(source_url: str) -> float:
     """Return the ranking weight for ``source_url`` (1.0 if no rule matches)."""
     for needle, weight in _SOURCE_WEIGHT_RULES:
@@ -89,6 +93,27 @@ class CosineSimilaritySearcher:
         self._mem_matrix: np.ndarray | None = None
         self._mem_meta: list[dict[str, Any]] | None = None
         self._mem_ts: float = 0.0
+        # Per-corpus ranking data, rebuilt when the loaded metadata changes.
+        self._index_for: list[dict[str, Any]] | None = None
+        self._weights: np.ndarray = np.empty(0, dtype=np.float32)
+        self._archived: np.ndarray = np.empty(0, dtype=bool)
+        self._page_chunks: dict[str, list[str]] = {}
+
+    def _corpus_index(self, meta: list[dict[str, Any]]) -> None:
+        """Cache source weights, the archive mask and each page's chunk ids."""
+        if self._index_for is meta:
+            return
+        urls = [m.get("sourceUrl", "") for m in meta]
+        self._weights = np.fromiter(
+            (source_weight(u) for u in urls), dtype=np.float32, count=len(meta)
+        )
+        self._archived = np.fromiter((is_archive(u) for u in urls), dtype=bool, count=len(meta))
+        pages: dict[str, list[str]] = {}
+        for url, m in zip(urls, meta, strict=True):
+            if is_time_bound(url):
+                pages.setdefault(url, []).append(m["chunkId"])
+        self._page_chunks = pages
+        self._index_for = meta
 
     async def search(
         self, query_vec: list[float], top_k: int = 5, today: date | None = None
@@ -97,7 +122,8 @@ class CosineSimilaritySearcher:
 
         Archived pages (an ``/old/`` path segment) are never returned, nor are
         time-bound pages (campaigns, programs, landing pages) whose stated
-        periods have all ended before ``today`` (default: today in JST).
+        periods, read across all of the page's chunks, have all ended before
+        ``today`` (default: today in JST).
 
         Raises:
             SearchError: If the query is malformed or the corpus is empty.
@@ -120,36 +146,51 @@ class CosineSimilaritySearcher:
         # pages for factual questions. The reported hit score stays the raw
         # cosine (used by the pipeline's MIN_HIT_SCORE relevance filter).
         scores = self._cosine_scores(matrix, query)
-        urls = [m.get("sourceUrl", "") for m in meta]
-        weights = np.fromiter((source_weight(u) for u in urls), dtype=np.float32, count=len(meta))
-        ranked = scores * weights
-        archived = np.fromiter((is_archive(u) for u in urls), dtype=bool, count=len(meta))
-        ranked[archived] = -np.inf
+        self._corpus_index(meta)
+        ranked = scores * self._weights
+        ranked[self._archived] = -np.inf
 
-        # Expired campaigns are only known once their text is read, so take
-        # extra candidates and drop them afterwards.
+        # Expired offers are only known once their text is read, so take extra
+        # candidates and drop them afterwards. A page states its period once
+        # (often in its first chunk), so a time-bound page is judged on all of
+        # its chunks, not only the one that matched.
         candidates = [
-            i
-            for i in self._top_k_indices(ranked, top_k * 2 + 5)
-            if not archived[i]
+            i for i in self._top_k_indices(ranked, top_k * 2 + 5) if not self._archived[i]
         ]
+        urls = {i: meta[i].get("sourceUrl", "") for i in candidates}
+        time_bound_pages = {u for u in urls.values() if is_time_bound(u)}
         chunk_ids = [meta[i]["chunkId"] for i in candidates]
-        texts = await self._store.batch_get_texts(chunk_ids)
+        siblings = [
+            cid
+            for page in time_bound_pages
+            for cid in self._page_chunks.get(page, [])[:MAX_PAGE_CHUNKS_FOR_PERIOD]
+        ]
+        texts = await self._store.batch_get_texts(list(dict.fromkeys(chunk_ids + siblings)))
 
         day = today or today_jst()
+        expired_pages = {
+            page
+            for page in time_bound_pages
+            if has_expired(
+                "\n".join(
+                    texts.get(cid, {}).get("text", "")
+                    for cid in self._page_chunks.get(page, [])[:MAX_PAGE_CHUNKS_FOR_PERIOD]
+                ),
+                day,
+            )
+        }
         hits: list[SearchHit] = []
         expired = 0
         for i in candidates:
-            entry = texts.get(meta[i]["chunkId"], {})
-            text = entry.get("text", "")
-            if is_time_bound(urls[i]) and has_expired(text, day):
+            if urls[i] in expired_pages:
                 expired += 1
                 continue
+            entry = texts.get(meta[i]["chunkId"], {})
             hits.append(
                 SearchHit(
                     chunk_id=meta[i]["chunkId"],
                     source_url=urls[i],
-                    text=text,
+                    text=entry.get("text", ""),
                     score=float(scores[i]),
                     title=entry.get("title", ""),
                 )

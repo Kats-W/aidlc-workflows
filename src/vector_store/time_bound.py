@@ -48,6 +48,17 @@ _RANGE = re.compile(_date_pattern("a") + r"[～〜~\-－―ー]+\s*" + _date_pat
 _UNTIL = re.compile(_date_pattern("c") + r"まで")
 
 
+#: Deadlines in a tax note are not offer periods: every deposit page carries the
+#: boilerplate 「復興特別所得税…2037年12月31日まで, 20.315％の源泉分離課税」,
+#: which would otherwise make any old campaign look current.
+_TAX_NOTE_WINDOW = 60
+
+
+def _in_tax_note(text: str, match: re.Match[str]) -> bool:
+    window = text[max(0, match.start() - _TAX_NOTE_WINDOW) : match.end() + _TAX_NOTE_WINDOW]
+    return "税" in window
+
+
 def today_jst() -> date:
     """Return today's date in Japan Standard Time."""
     return datetime.now(_JST).date()
@@ -94,7 +105,8 @@ def period_end_dates(text: str) -> list[date]:
     ``2024年1月5日～3月31日``, ``2024/1/5～2024/3/31``) and deadlines
     (``2025年3月31日まで``). A range whose end omits the year takes the start's
     year, or the next year when the end month is earlier than the start month.
-    A deadline without a year is ignored, since it cannot be placed in time.
+    A deadline without a year is ignored, since it cannot be placed in time, and
+    so is one in a tax note (see ``_TAX_NOTE_WINDOW``).
     """
     ends: list[date] = []
     for m in _RANGE.finditer(text):
@@ -110,6 +122,8 @@ def period_end_dates(text: str) -> list[date]:
         if d is not None:
             ends.append(d)
     for m in _UNTIL.finditer(text):
+        if _in_tax_note(text, m):
+            continue
         until = _parts(m, "c")
         if until is None or until[0] is None:
             continue
