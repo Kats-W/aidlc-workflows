@@ -1,0 +1,128 @@
+# ruff: noqa: RUF001, RUF002, RUF003  -- Japanese date text uses full-width punctuation
+"""Recognize time-bound (campaign) pages and archived pages, and expired periods.
+
+Campaign-like pages live under several paths, not only ``/campaign/``: bank
+programs (``/program/``), landing pages (``/landing/``) and fairs (``/fair/``)
+are also time-bound. Archived copies of old pages sit under an ``/old/`` path
+segment (e.g. ``/program/foreign_deposit_debut/old/201803/``); they describe
+offers that are no longer current and are never the right source.
+
+A time-bound page whose stated periods have all ended is dropped from search
+results, so the model never sees it. A page with no recognizable period is kept;
+the prompt tells the model not to promote a campaign whose period it cannot
+confirm.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import date, datetime, timedelta, timezone
+
+#: Path fragments of pages that describe time-limited offers.
+TIME_BOUND_MARKERS: tuple[str, ...] = ("/campaign/", "/program/", "/landing/", "/fair/")
+
+#: An ``/old/`` path segment (``/old/``, ``/old/201803/``) marks an archived page.
+_ARCHIVE = re.compile(r"/old(?:/|$)")
+
+_JST = timezone(timedelta(hours=9))
+
+# A date: 2021年12月1日 / 12月1日 / 2021/12/1, optionally followed by a weekday
+# such as (水) or （月・祝） and a time such as 10:00.
+_YMD_KANJI = r"(?:(?P<{p}y>\d{{4}})\s*年\s*)?(?P<{p}m>\d{{1,2}})\s*月\s*(?P<{p}d>\d{{1,2}})\s*日"
+_YMD_SLASH = r"(?P<{p}sy>\d{{4}})/(?P<{p}sm>\d{{1,2}})/(?P<{p}sd>\d{{1,2}})"
+_TAIL = r"\s*(?:[(（][^()（）]{{1,6}}[)）])?\s*(?:\d{{1,2}}[:：]\d{{2}})?\s*"
+
+
+def _date_pattern(prefix: str) -> str:
+    return (
+        "(?:"
+        + _YMD_KANJI.format(p=prefix)
+        + "|"
+        + _YMD_SLASH.format(p=prefix)
+        + ")"
+        + _TAIL.format()
+    )
+
+
+_RANGE = re.compile(_date_pattern("a") + r"[～〜~\-－―ー]+\s*" + _date_pattern("b"))
+_UNTIL = re.compile(_date_pattern("c") + r"まで")
+
+
+def today_jst() -> date:
+    """Return today's date in Japan Standard Time."""
+    return datetime.now(_JST).date()
+
+
+def is_archive(source_url: str) -> bool:
+    """Return True for an archived copy of an old page (an ``/old/`` path segment)."""
+    return bool(_ARCHIVE.search(source_url))
+
+
+def is_time_bound(source_url: str) -> bool:
+    """Return True for a campaign, program, landing or fair page."""
+    return any(marker in source_url for marker in TIME_BOUND_MARKERS)
+
+
+def _parts(match: re.Match[str], prefix: str) -> tuple[int | None, int, int] | None:
+    if match.group(f"{prefix}m") is not None:
+        year = match.group(f"{prefix}y")
+        return (
+            int(year) if year else None,
+            int(match.group(f"{prefix}m")),
+            int(match.group(f"{prefix}d")),
+        )
+    if match.group(f"{prefix}sm") is not None:
+        return (
+            int(match.group(f"{prefix}sy")),
+            int(match.group(f"{prefix}sm")),
+            int(match.group(f"{prefix}sd")),
+        )
+    return None
+
+
+def _safe_date(year: int, month: int, day: int) -> date | None:
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def period_end_dates(text: str) -> list[date]:
+    """Return the end dates of the periods stated in ``text``.
+
+    Recognizes ranges (``2021年12月1日(水)～2022年1月31日(月)``,
+    ``2024年1月5日～3月31日``, ``2024/1/5～2024/3/31``) and deadlines
+    (``2025年3月31日まで``). A range whose end omits the year takes the start's
+    year, or the next year when the end month is earlier than the start month.
+    A deadline without a year is ignored, since it cannot be placed in time.
+    """
+    ends: list[date] = []
+    for m in _RANGE.finditer(text):
+        start, end = _parts(m, "a"), _parts(m, "b")
+        if start is None or end is None:
+            continue
+        end_year = end[0]
+        if end_year is None:
+            if start[0] is None:
+                continue
+            end_year = start[0] + (1 if end[1] < start[1] else 0)
+        d = _safe_date(end_year, end[1], end[2])
+        if d is not None:
+            ends.append(d)
+    for m in _UNTIL.finditer(text):
+        until = _parts(m, "c")
+        if until is None or until[0] is None:
+            continue
+        d = _safe_date(until[0], until[1], until[2])
+        if d is not None:
+            ends.append(d)
+    return ends
+
+
+def has_expired(text: str, today: date) -> bool:
+    """Return True when ``text`` states at least one period and all have ended.
+
+    Text with no recognizable period is not expired (it cannot be judged).
+    """
+    ends = period_end_dates(text)
+    return bool(ends) and max(ends) < today

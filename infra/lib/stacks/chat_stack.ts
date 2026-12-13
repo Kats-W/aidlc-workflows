@@ -105,12 +105,55 @@ export class ChatStack extends cdk.Stack {
       description: 'Escalation queue ARN resolved from SSM for the chat escalation flow',
     });
 
-    // Flow: Welcome(001) → Handoff summary(005) → SetQueue(002) → Transfer(003)
+    // Agent whisper (type AGENT_WHISPER): shows the AI chat summary (contact
+    // attribute handoffSummary, set by POST /escalate) to the agent when they
+    // accept the chat. A whisper is one-sided, so the customer does not see the
+    // agent-facing note, and it is not in the transcript. Same shape as the
+    // instance's built-in "Default agent whisper" (MessageParticipant with an
+    // attribute reference → EndFlowExecution).
+    const agentWhisperFlow = new connect.CfnContactFlow(this, 'ChatHandoffAgentWhisperFlow', {
+      instanceArn: connectInstanceArn,
+      name: `${prefix}-chat-handoff-agent-whisper`,
+      type: 'AGENT_WHISPER',
+      description: 'Shows the AI chat hand-off summary to the agent only',
+      content: JSON.stringify({
+        Version: '2019-10-30',
+        StartAction: 'ccb00002-0000-0000-0000-000000000001',
+        Metadata: {
+          entryPointPosition: { x: 14.4, y: 14.4 },
+          Annotations: [],
+          ActionMetadata: {
+            'ccb00002-0000-0000-0000-000000000001': { position: { x: 75, y: 20 } },
+            'ccb00002-0000-0000-0000-000000000002': { position: { x: 300, y: 20 } },
+          },
+        },
+        Actions: [
+          {
+            Identifier: 'ccb00002-0000-0000-0000-000000000001',
+            Type: 'MessageParticipant',
+            Parameters: { Text: '$.Attributes.handoffSummary' },
+            Transitions: {
+              NextAction: 'ccb00002-0000-0000-0000-000000000002',
+              Errors: [
+                { NextAction: 'ccb00002-0000-0000-0000-000000000002', ErrorType: 'NoMatchingError' },
+              ],
+            },
+          },
+          {
+            Identifier: 'ccb00002-0000-0000-0000-000000000002',
+            Type: 'EndFlowExecution',
+            Parameters: {},
+            Transitions: {},
+          },
+        ],
+      }),
+    });
+
+    // Flow: Welcome(001) → Set agent whisper(005) → SetQueue(002) → Transfer(003)
     //       → Disconnect(004)
-    // 005 shows the AI chat summary (contact attribute handoffSummary, set by
-    // POST /escalate) as a chat message, so the agent who accepts the chat sees
-    // what the customer already asked. It is a bare attribute reference, like
-    // the voice flow's proven '$.External.answer'; the label is in the value.
+    // 005 sets the hand-off agent whisper above (Set whisper flow block =
+    // UpdateContactEventHooks/AgentWhisper). Chat has no default whisper, so
+    // without this block nothing would be shown to the agent.
     const chatEscalationFlowTemplate = JSON.stringify({
       Version: '2019-10-30',
       StartAction: 'ccb00001-0000-0000-0000-000000000001',
@@ -141,11 +184,11 @@ export class ChatStack extends cdk.Stack {
           },
         },
         {
-          // 005: Hand-off summary for the agent (and, transparently, the customer).
+          // 005: Show the hand-off summary to the agent only (agent whisper).
           Identifier: 'ccb00001-0000-0000-0000-000000000005',
-          Type: 'MessageParticipant',
+          Type: 'UpdateContactEventHooks',
           Parameters: {
-            Text: '$.Attributes.handoffSummary',
+            EventHooks: { AgentWhisper: '${AgentWhisperFlowArn}' },
           },
           Transitions: {
             NextAction: 'ccb00001-0000-0000-0000-000000000002',
@@ -196,6 +239,7 @@ export class ChatStack extends cdk.Stack {
       description: 'Chat escalation flow: transfer web-chat customers to the human queue',
       content: cdk.Fn.sub(chatEscalationFlowTemplate, {
         EscalationQueueArn: escalationQueueArnForFlow.valueAsString,
+        AgentWhisperFlowArn: agentWhisperFlow.attrContactFlowArn,
       }),
     });
 

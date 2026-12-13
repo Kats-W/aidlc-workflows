@@ -1,0 +1,53 @@
+# ruff: noqa: RUF001  -- Japanese date text uses full-width punctuation
+"""Unit tests for :mod:`src.vector_store.time_bound`."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+
+from src.vector_store.time_bound import has_expired, is_archive, is_time_bound, period_end_dates
+
+TODAY = date(2026, 12, 13)
+
+
+@pytest.mark.parametrize(
+    ("text", "ends"),
+    [
+        ("実施期間 2021年12月1日(水)～2022年1月31日(月)", [date(2022, 1, 31)]),
+        ("期間：2026年11月1日（日）10:00～2027年1月31日（日）23:59", [date(2027, 1, 31)]),
+        ("2024年1月5日～3月31日", [date(2024, 3, 31)]),
+        ("2025年11月1日〜2月28日", [date(2026, 2, 28)]),  # end in the next year
+        ("2025/12/1~2026/1/31", [date(2026, 1, 31)]),
+        ("お申込みは2026年3月31日まで", [date(2026, 3, 31)]),
+        ("3月31日まで", []),  # no year: cannot be placed in time
+        ("12月1日～1月31日", []),
+        ("2026年2月30日まで", []),  # invalid date
+        ("金利のご案内", []),
+    ],
+)
+def test_period_end_dates(text: str, ends: list[date]) -> None:
+    assert period_end_dates(text) == ends
+
+
+def test_has_expired_only_when_every_period_ended() -> None:
+    assert has_expired("2021年12月1日～2022年1月31日", TODAY)
+    two_rounds = "2021年12月1日～2022年1月31日 / 第2弾 2026年12月1日～2027年1月31日"
+    assert not has_expired(two_rounds, TODAY)
+    assert not has_expired("2026年12月13日まで", TODAY)  # ends today: still running
+    assert not has_expired("期間の記載なし", TODAY)
+
+
+def test_is_archive() -> None:
+    assert is_archive("https://x/program/foreign_deposit_debut/old/201803/")
+    assert is_archive("https://x/old/redirect/pcRedirect16.html")
+    assert is_archive("http://x/announcement/old")
+    assert not is_archive("https://x/products/gold/")
+    assert not is_archive("https://x/column/older-customers/")
+
+
+def test_is_time_bound() -> None:
+    for url in ("https://x/campaign/2026/a/", "https://x/program/a/", "https://x/pc/landing/a/", "https://x/fair/a/"):
+        assert is_time_bound(url)
+    assert not is_time_bound("https://x/products/yen_deposit/")

@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001  -- Japanese date text uses full-width punctuation
 """Unit tests for :mod:`src.vector_store.searcher` (cosine search + /tmp cache)."""
 
 from __future__ import annotations
@@ -5,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from datetime import date
 from unittest.mock import AsyncMock
 
 import numpy as np
@@ -242,3 +244,71 @@ async def test_search_reweights_authoritative_above_column() -> None:
     searcher = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
     hits = await searcher.search([1.0, 0.0], top_k=2)
     assert hits[0].chunk_id == "auth"  # reweighted above the higher-cosine column
+
+
+def test_source_weight_treats_programs_and_landing_pages_as_time_bound() -> None:
+    campaign = source_weight("https://www.jibunbank.co.jp/campaign/2026/x/")
+    assert source_weight("https://www.jibunbank.co.jp/program/set_deposit/") == campaign
+    assert source_weight("https://www.jibunbank.co.jp/pc/landing/fuyubo/") == campaign
+
+
+_TODAY = date(2026, 12, 13)
+
+
+def _corpus(*rows: tuple[str, str, str, list[float]]) -> list[dict]:
+    return [
+        {"chunkId": cid, "sourceUrl": url, "text": text, "embedding": emb}
+        for cid, url, text, emb in rows
+    ]
+
+
+async def test_search_never_returns_archived_pages() -> None:
+    items = _corpus(
+        ("old", "https://x/program/foreign_deposit_debut/old/201803/", "特典", [1.0, 0.0, 0.0]),
+        ("cur", "https://x/products/foreign_deposit/", "外貨預金", [0.6, 0.4, 0.0]),
+    )
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=5, today=_TODAY)
+    assert [h.chunk_id for h in hits] == ["cur"]
+
+
+async def test_search_drops_time_bound_pages_whose_period_ended() -> None:
+    items = _corpus(
+        (
+            "ended",
+            "https://x/program/set_deposit/foreign_deposit/",
+            "円定期セットキャンペーン 2021年12月1日(水)～2022年1月31日(月)",
+            [1.0, 0.0, 0.0],
+        ),
+        (
+            "running",
+            "https://x/campaign/2026/winter/",
+            "冬の特別企画 2026年11月1日～2027年1月31日",
+            [0.95, 0.05, 0.0],
+        ),
+        ("undated", "https://x/landing/fuyubo/", "冬の特別企画", [0.9, 0.1, 0.0]),
+        # A past date on a non-campaign page is history, not an offer: kept.
+        (
+            "rate",
+            "https://x/products/yen_deposit/",
+            "2021年12月1日～2022年1月31日の金利",
+            [0.85, 0.15, 0.0],
+        ),
+    )
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=5, today=_TODAY)
+    # "rate" ranks first: product pages outweigh time-bound ones.
+    assert [h.chunk_id for h in hits] == ["rate", "running", "undated"]
+
+
+async def test_search_fills_top_k_past_dropped_candidates() -> None:
+    expired = [
+        (f"e{i}", f"https://x/campaign/2020/{i}/", "2020年1月1日～2020年2月1日", [1.0, 0.0, 0.0])
+        for i in range(3)
+    ]
+    items = _corpus(
+        *expired, ("a", "u-a", "alpha", [0.5, 0.5, 0.0]), ("b", "u-b", "b", [0.1, 0.9, 0.0])
+    )
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY)
+    assert [h.chunk_id for h in hits] == ["a", "b"]

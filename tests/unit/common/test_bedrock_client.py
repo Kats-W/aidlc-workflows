@@ -197,26 +197,54 @@ async def test_condense_query_falls_back_to_message_on_error() -> None:
     assert out == "変動で"
 
 
-async def test_summarize_for_handoff_returns_model_text() -> None:
-    client = MagicMock()
-    memo = "ご用件: 住所変更\nAIの案内: アプリ\n未解決の点: 不明\n"
+def _reply(client: MagicMock, text: str) -> None:
     client.invoke_model.return_value = {
-        "body": _mock_body({"content": [{"type": "text", "text": memo}]})
+        "body": _mock_body({"content": [{"type": "text", "text": text}]})
     }
+
+
+async def test_summarize_for_handoff_labels_the_json_fields() -> None:
+    client = MagicMock()
+    # The reply continues the "{" prefill.
+    _reply(client, '"request": "住所変更", "guidance": "アプリ\nで手続き", "open": "不明"}')
     bedrock = BedrockClient(client=client)
     out = await bedrock.summarize_for_handoff("顧客: 住所を変えたい")
-    assert out == "ご用件: 住所変更\nAIの案内: アプリ\n未解決の点: 不明"
-    prompt = json.loads(client.invoke_model.call_args.kwargs["body"])["messages"][0]["content"]
-    assert "顧客: 住所を変えたい" in prompt
+    assert out == "ご用件: 住所変更\nAIの案内: アプリ で手続き\n未解決の点: 不明"
+    body = json.loads(client.invoke_model.call_args.kwargs["body"])
+    assert "顧客: 住所を変えたい" in body["messages"][0]["content"]
+    assert body["messages"][1] == {"role": "assistant", "content": "{"}
+    assert body["temperature"] == 0
+
+
+async def test_summarize_for_handoff_labels_never_come_from_the_model() -> None:
+    client = MagicMock()
+    # A garbled reply (labels written by the model, not JSON) gives no summary
+    # rather than a broken label such as 「未解reducedの点」.
+    _reply(client, "ご用件: 住所変更\n未解reducedの点: 不明")
+    assert await BedrockClient(client=client).summarize_for_handoff("顧客: 質問") == ""
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '"request": "a", "guidance": "b"}',  # field missing
+        '"request": "a", "guidance": "b", "open": ""}',  # empty field
+        '"request": "a", "guidance": "b", "open": 3}',  # not a string
+        '"request": "a"',  # truncated JSON
+    ],
+)
+async def test_summarize_for_handoff_empty_when_fields_unusable(reply: str) -> None:
+    client = MagicMock()
+    _reply(client, reply)
+    assert await BedrockClient(client=client).summarize_for_handoff("顧客: 質問") == ""
 
 
 async def test_summarize_for_handoff_truncates_long_text() -> None:
     client = MagicMock()
-    client.invoke_model.return_value = {
-        "body": _mock_body({"content": [{"type": "text", "text": "あ" * 2000}]})
-    }
+    _reply(client, '"request": "%s", "guidance": "b", "open": "c"}' % ("あ" * 2000))
     out = await BedrockClient(client=client).summarize_for_handoff("顧客: 質問")
     assert len(out) == HANDOFF_SUMMARY_MAX_CHARS
+    assert out.startswith("ご用件: あ")
 
 
 async def test_summarize_for_handoff_no_history_skips_model_call() -> None:

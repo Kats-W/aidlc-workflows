@@ -37,9 +37,12 @@ with no one to take them.
 2. Set **Routing profile** to `au-jibun-bank-{env}-escalation-agents` and save.
    - CLI equivalent: `aws connect update-user-routing-profile --instance-id <id> --user-id <user-id> --routing-profile-id <profile-id>`
 3. Check: **Routing → Routing profiles → `au-jibun-bank-{env}-escalation-agents`** lists the agent.
-4. To take web chats, the agent sets their status to **Available** in the CCP;
-   the first message of a hand-off chat is the AI chat summary
+4. To take web chats, the agent sets their status to **Available** in the CCP.
+   On accepting a hand-off chat the agent sees the AI chat summary
    (marked as AI-generated from the customer's input, identity not verified).
+   It is an agent whisper (flow `au-jibun-bank-{env}-chat-handoff-agent-whisper`):
+   the customer does not see it, and Connect does not keep whispers in the chat
+   transcript.
 
 #### Operator rule: hand-off chats with no customer
 

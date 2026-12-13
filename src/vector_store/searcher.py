@@ -13,6 +13,7 @@ import json
 import os
 import time
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 import numpy as np
@@ -20,6 +21,7 @@ from aws_lambda_powertools import Logger
 
 from src.common.errors import SearchError
 from src.vector_store.store import VectorStore
+from src.vector_store.time_bound import has_expired, is_archive, is_time_bound, today_jst
 from src.vector_store.vector_cache_store import VectorCacheS3Store, build_matrix_and_meta
 
 logger = Logger()
@@ -57,6 +59,9 @@ _SOURCE_WEIGHT_RULES: tuple[tuple[str, float], ...] = (
     ("/products/", 1.12),
     ("help.jibunbank.co.jp", 1.10),
     ("/campaign/", 0.70),
+    # Bank programs and landing pages are time-bound offers like campaigns.
+    ("/program/", 0.70),
+    ("/landing/", 0.70),
     # Time-bound announcements / news (e.g. historical rate-change notices) must
     # not outrank the current rate pages for factual questions.
     ("/announcement/", 0.68),
@@ -85,8 +90,14 @@ class CosineSimilaritySearcher:
         self._mem_meta: list[dict[str, Any]] | None = None
         self._mem_ts: float = 0.0
 
-    async def search(self, query_vec: list[float], top_k: int = 5) -> list[SearchHit]:
+    async def search(
+        self, query_vec: list[float], top_k: int = 5, today: date | None = None
+    ) -> list[SearchHit]:
         """Return the ``top_k`` most cosine-similar chunks to ``query_vec``.
+
+        Archived pages (an ``/old/`` path segment) are never returned, nor are
+        time-bound pages (campaigns, programs, landing pages) whose stated
+        periods have all ended before ``today`` (default: today in JST).
 
         Raises:
             SearchError: If the query is malformed or the corpus is empty.
@@ -109,27 +120,46 @@ class CosineSimilaritySearcher:
         # pages for factual questions. The reported hit score stays the raw
         # cosine (used by the pipeline's MIN_HIT_SCORE relevance filter).
         scores = self._cosine_scores(matrix, query)
-        weights = np.fromiter(
-            (source_weight(m.get("sourceUrl", "")) for m in meta),
-            dtype=np.float32,
-            count=len(meta),
-        )
-        top_indices = self._top_k_indices(scores * weights, top_k)
+        urls = [m.get("sourceUrl", "") for m in meta]
+        weights = np.fromiter((source_weight(u) for u in urls), dtype=np.float32, count=len(meta))
+        ranked = scores * weights
+        archived = np.fromiter((is_archive(u) for u in urls), dtype=bool, count=len(meta))
+        ranked[archived] = -np.inf
 
-        chunk_ids = [meta[i]["chunkId"] for i in top_indices]
+        # Expired campaigns are only known once their text is read, so take
+        # extra candidates and drop them afterwards.
+        candidates = [
+            i
+            for i in self._top_k_indices(ranked, top_k * 2 + 5)
+            if not archived[i]
+        ]
+        chunk_ids = [meta[i]["chunkId"] for i in candidates]
         texts = await self._store.batch_get_texts(chunk_ids)
 
-        hits = [
-            SearchHit(
-                chunk_id=meta[i]["chunkId"],
-                source_url=meta[i].get("sourceUrl", ""),
-                text=texts.get(meta[i]["chunkId"], {}).get("text", ""),
-                score=float(scores[i]),
-                title=texts.get(meta[i]["chunkId"], {}).get("title", ""),
+        day = today or today_jst()
+        hits: list[SearchHit] = []
+        expired = 0
+        for i in candidates:
+            entry = texts.get(meta[i]["chunkId"], {})
+            text = entry.get("text", "")
+            if is_time_bound(urls[i]) and has_expired(text, day):
+                expired += 1
+                continue
+            hits.append(
+                SearchHit(
+                    chunk_id=meta[i]["chunkId"],
+                    source_url=urls[i],
+                    text=text,
+                    score=float(scores[i]),
+                    title=entry.get("title", ""),
+                )
             )
-            for i in top_indices
-        ]
-        logger.info("search complete", extra={"top_k": top_k, "hits": len(hits)})
+            if len(hits) == top_k:
+                break
+        logger.info(
+            "search complete",
+            extra={"top_k": top_k, "hits": len(hits), "expired_dropped": expired},
+        )
         return hits
 
     async def _load_vectors(self) -> tuple[np.ndarray, list[dict[str, Any]]]:
