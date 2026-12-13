@@ -110,6 +110,9 @@ def test_customer_wording_without_a_cross_reference_still_counts(text: str) -> N
         "までに口座開設されたお客さまはこちらをご確認ください。",
         "までに口座開設されたお客さまは こちら",  # a link split off by the crawler
         "に新規でauじぶん銀行の口座を開設された方は以下をご確認ください。",
+        # A long qualifier (about 50 characters) before the hand-off.
+        "までに今回auじぶん銀行アプリまたはインターネットバンキングから円普通預金口座を"
+        "新規で開設されたお客さまはこちら",
     ],
 )
 def test_cross_reference_wordings(tail: str) -> None:
@@ -122,10 +125,15 @@ def test_cross_reference_wordings(tail: str) -> None:
         # A campaign period followed by a link label is the campaign's own period.
         "キャンペーン期間：2025年10月1日～2025年12月31日 対象となる方はこちら",
         "2025年10月1日～2025年12月31日！ 口座開設がまだの方はこちら",
+        # 「こちら」「以下」 that is not a link: the campaign's own period.
+        "2025年10月1日～2025年12月31日までにお申込みいただいた方はこちらの特典の対象となります",
+        "2025年10月1日～2025年12月31日までにお申込みいただいた方は以下の特典の対象となります",
     ],
 )
 def test_link_label_after_a_campaign_period_does_not_hide_it(text: str) -> None:
-    assert period_end_dates(text) == [date(2025, 12, 31)]
+    # A period ending in まで is read as both a range and a deadline: compare as a set.
+    assert set(period_end_dates(text)) == {date(2025, 12, 31)}
+    assert has_expired(text, TODAY)
 
 
 def test_cross_reference_must_follow_the_period_in_the_same_sentence() -> None:

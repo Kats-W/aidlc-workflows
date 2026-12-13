@@ -77,11 +77,13 @@ def _in_tax_note(text: str, match: re.Match[str], end: date) -> bool:
 #: cross-reference is skipped. Broader customer wording (…したお客さま が対象)
 #: is how campaigns state their own period, so it still counts, and so does a
 #: campaign period followed by a link label such as 「対象となる方はこちら」: the
-#: period must qualify the customer (「…までに／に …された方は」).
+#: period must qualify the customer (「…までに／に …された方は」), and 「こちら」
+#: must be the link itself, not 「こちらの特典」.
 _CROSS_REFERENCE = re.compile(
-    r"^\s*(?:まで)?に[^。！？!?\n]{0,40}?(?:され|し|いただい)た\s*(?:お客さま|方)\s*は\s*(?:こちら|以下)"
+    r"^\s*(?:まで)?に[^。！？!?\n]{0,60}?(?:され|し|いただい)た\s*(?:お客さま|方)\s*は\s*"
+    r"(?:こちら|以下)(?!の)"
 )
-_CROSS_REFERENCE_WINDOW = 70
+_CROSS_REFERENCE_WINDOW = 100
 
 
 def _is_cross_reference(text: str, match: re.Match[str]) -> bool:
