@@ -57,6 +57,39 @@ _STREAM_END: object = object()
 #: chat text allows up to 6,000 characters; 600 keeps it readable at a glance.
 HANDOFF_SUMMARY_MAX_CHARS = 600
 
+#: Per-value cap; three capped values and their labels stay within
+#: ``HANDOFF_SUMMARY_MAX_CHARS``.
+HANDOFF_SUMMARY_FIELD_MAX_CHARS = 190
+
+#: Fixed labels of the hand-off summary, in display order, keyed by JSON field.
+HANDOFF_SUMMARY_FIELDS: tuple[tuple[str, str], ...] = (
+    ("request", "ご用件"),
+    ("guidance", "AIの案内"),
+    ("open", "未解決の点"),
+)
+
+
+def _format_handoff_summary(raw: str) -> str:
+    """Build the labelled summary from the model's JSON reply; ``""`` if unusable."""
+    try:
+        # strict=False: the model may put a raw newline inside a value.
+        data = json.loads(raw.strip(), strict=False)
+    except ValueError:
+        logger.warning("hand-off summary is not JSON; no summary")
+        return ""
+    if not isinstance(data, dict):
+        return ""
+    lines: list[str] = []
+    for key, label in HANDOFF_SUMMARY_FIELDS:
+        value = data.get(key)
+        if not isinstance(value, str) or not value.strip():
+            logger.warning("hand-off summary lacks a field; no summary", extra={"field": key})
+            return ""
+        # Cap each value, not the joined text, so no label is ever cut off.
+        lines.append(f"{label}: {' '.join(value.split())[:HANDOFF_SUMMARY_FIELD_MAX_CHARS]}")
+    return "\n".join(lines)
+
+
 #: Japan Standard Time (no DST), used to date-stamp the RAG prompt so the model
 #: can check campaign periods against "today" without a tz database dependency.
 _JST = timezone(timedelta(hours=9))
@@ -265,9 +298,13 @@ class BedrockClient:
     async def summarize_for_handoff(self, history_text: str) -> str:
         """Summarize the AI chat so far for the human agent taking over.
 
-        The agent sees this at the top of the chat (and so does the customer,
-        which keeps the hand-off transparent), so the customer does not have to
-        explain their request again. ``history_text`` is already PII-masked.
+        The agent sees this when they accept the chat (an agent whisper: the
+        customer does not see it), so the customer does not have to explain
+        their request again. ``history_text`` is already PII-masked.
+
+        The model returns only the three values as JSON; the labels are fixed
+        here, so a garbled model token can never break a label. A reply that is
+        not that JSON gives no summary.
 
         Best-effort like :meth:`condense_query`: with no history, or on any
         Bedrock failure, an empty string is returned and the hand-off proceeds
@@ -278,19 +315,24 @@ class BedrockClient:
 
         prompt = (
             "あなたはコンタクトセンターの引き継ぎメモ作成アシスタントです. "
-            "以下は AI チャットでのお客さまとの会話です. オペレーターが引き継ぐために, "
-            "次の3行だけを日本語で書いてください. 会話にない情報は加えず, "
-            "前置きや記号の装飾は書かないでください.\n"
-            "ご用件: (お客さまが知りたいこと・したいこと)\n"
-            "AIの案内: (AI がすでに案内した内容)\n"
-            "未解決の点: (まだ解決していないこと. 不明なら『不明』)\n\n"
+            "以下は AI チャットでのお客さまとの会話です. オペレーターが引き継ぐための要点を, "
+            "次のキーを持つ JSON オブジェクト1つだけで日本語で返してください. "
+            "会話にない情報は加えず, JSON 以外は書かないでください.\n"
+            '- "request": お客さまが知りたいこと・したいこと\n'
+            '- "guidance": AI がすでに案内した内容\n'
+            '- "open": まだ解決していないこと (不明なら "不明")\n\n'
             f"# 会話\n{history_text.strip()}"
         )
         payload = json.dumps(
             {
                 "anthropic_version": ANTHROPIC_VERSION,
                 "max_tokens": 400,
-                "messages": [{"role": "user", "content": prompt}],
+                "temperature": 0,
+                "messages": [
+                    {"role": "user", "content": prompt},
+                    # Prefill so the reply is the JSON object itself.
+                    {"role": "assistant", "content": "{"},
+                ],
             }
         )
 
@@ -303,14 +345,20 @@ class BedrockClient:
             )
             body = json.loads(response["body"].read())
             blocks = body["content"]
-            return "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+            return "".join(
+                str(b.get("text", ""))
+                for b in blocks
+                if isinstance(b, dict) and b.get("type") == "text"
+            )
 
         try:
             text = await asyncio.to_thread(_invoke)
-        except (ClientError, BotoCoreError, KeyError, ValueError, TypeError):
+        except (ClientError, BotoCoreError, KeyError, ValueError, TypeError, AttributeError):
+            # Best-effort: any failure or malformed response means no summary,
+            # never a failed hand-off.
             logger.warning("summarize_for_handoff failed; no summary", exc_info=True)
             return ""
-        return text.strip()[:HANDOFF_SUMMARY_MAX_CHARS]
+        return _format_handoff_summary("{" + text)
 
     async def generate_answer_stream(
         self,

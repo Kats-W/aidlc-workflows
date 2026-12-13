@@ -267,8 +267,8 @@ async def chat(req: ChatRequest, _: None = Depends(_verify_key)) -> StreamingRes
     )
 
 
-#: Heads the hand-off message. The flow shows the attribute as-is (a bare
-#: ``$.Attributes.handoffSummary`` reference), so the label is added here.
+#: Heads the hand-off message. The agent whisper flow shows the attribute as-is
+#: (a bare ``$.Attributes.handoffSummary`` reference), so the label is added here.
 #: The summary is generated from what the customer typed, so it is marked as
 #: such: it must not read as a verified fact (e.g. 「本人確認済み」).
 HANDOFF_SUMMARY_HEADER = (
@@ -330,8 +330,8 @@ async def escalate(req: EscalateRequest, _: None = Depends(_verify_key)) -> dict
     if session_id:
         # Lets the agent look up the prior AI conversation for this session.
         attributes["sessionId"] = session_id
-    # The flow shows this to the agent (and the customer) as the first message,
-    # so the customer does not have to repeat their request. Best-effort: a
+    # The flow shows this to the agent only (an agent whisper when they accept
+    # the chat), so the customer does not have to repeat their request. Best-effort: a
     # history or Bedrock failure must not block reaching a human.
     summary = await _handoff_summary(session_id)
     attributes["handoffSummary"] = HANDOFF_SUMMARY_HEADER + (summary or NO_HANDOFF_SUMMARY)

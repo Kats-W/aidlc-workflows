@@ -13,6 +13,7 @@ import json
 import os
 import time
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 import numpy as np
@@ -20,6 +21,7 @@ from aws_lambda_powertools import Logger
 
 from src.common.errors import SearchError
 from src.vector_store.store import VectorStore
+from src.vector_store.time_bound import has_expired, is_archive, is_time_bound, today_jst
 from src.vector_store.vector_cache_store import VectorCacheS3Store, build_matrix_and_meta
 
 logger = Logger()
@@ -57,12 +59,26 @@ _SOURCE_WEIGHT_RULES: tuple[tuple[str, float], ...] = (
     ("/products/", 1.12),
     ("help.jibunbank.co.jp", 1.10),
     ("/campaign/", 0.70),
+    # Bank programs and landing pages are time-bound offers like campaigns.
+    ("/program/", 0.70),
+    ("/landing/", 0.70),
+    ("/fair/", 0.70),
     # Time-bound announcements / news (e.g. historical rate-change notices) must
     # not outrank the current rate pages for factual questions.
     ("/announcement/", 0.68),
     ("/corporate/news/", 0.70),
     ("/column/", 0.88),
 )
+
+
+#: Chunks of one time-bound page read to find its period (bounds the extra
+#: reads). The dev corpus has at most 26 chunks on such a page.
+MAX_PAGE_CHUNKS_FOR_PERIOD: int = 60
+
+#: Upper bound on candidates examined to fill ``top_k`` past expired offers.
+#: Bounded so one query cannot read the whole table; a result ranked beyond
+#: this many expired offers would be far below the relevance threshold anyway.
+MAX_SEARCH_CANDIDATES: int = 200
 
 
 def source_weight(source_url: str) -> float:
@@ -84,9 +100,42 @@ class CosineSimilaritySearcher:
         self._mem_matrix: np.ndarray | None = None
         self._mem_meta: list[dict[str, Any]] | None = None
         self._mem_ts: float = 0.0
+        # Per-corpus ranking data, rebuilt when the loaded metadata changes.
+        self._index_for: list[dict[str, Any]] | None = None
+        self._weights: np.ndarray = np.empty(0, dtype=np.float32)
+        self._archived: np.ndarray = np.empty(0, dtype=bool)
+        self._page_chunks: dict[str, list[str]] = {}
+        # Expiry verdict per time-bound page, valid for ``_verdict_day`` and the
+        # loaded corpus; saves rereading a page's chunks on every search.
+        self._page_expired: dict[str, bool] = {}
+        self._verdict_day: date | None = None
 
-    async def search(self, query_vec: list[float], top_k: int = 5) -> list[SearchHit]:
+    def _corpus_index(self, meta: list[dict[str, Any]]) -> None:
+        """Cache source weights, the archive mask and each page's chunk ids."""
+        if self._index_for is meta:
+            return
+        urls = [m.get("sourceUrl", "") for m in meta]
+        self._weights = np.fromiter(
+            (source_weight(u) for u in urls), dtype=np.float32, count=len(meta)
+        )
+        self._archived = np.fromiter((is_archive(u) for u in urls), dtype=bool, count=len(meta))
+        pages: dict[str, list[str]] = {}
+        for url, m in zip(urls, meta, strict=True):
+            if is_time_bound(url):
+                pages.setdefault(url, []).append(m["chunkId"])
+        self._page_chunks = pages
+        self._page_expired = {}
+        self._index_for = meta
+
+    async def search(
+        self, query_vec: list[float], top_k: int = 5, today: date | None = None
+    ) -> list[SearchHit]:
         """Return the ``top_k`` most cosine-similar chunks to ``query_vec``.
+
+        Archived pages (an ``/old/`` path segment) are never returned, nor are
+        time-bound pages (campaigns, programs, landing pages) whose stated
+        periods, read across all of the page's chunks, have all ended before
+        ``today`` (default: today in JST).
 
         Raises:
             SearchError: If the query is malformed or the corpus is empty.
@@ -109,28 +158,94 @@ class CosineSimilaritySearcher:
         # pages for factual questions. The reported hit score stays the raw
         # cosine (used by the pipeline's MIN_HIT_SCORE relevance filter).
         scores = self._cosine_scores(matrix, query)
-        weights = np.fromiter(
-            (source_weight(m.get("sourceUrl", "")) for m in meta),
-            dtype=np.float32,
-            count=len(meta),
-        )
-        top_indices = self._top_k_indices(scores * weights, top_k)
+        self._corpus_index(meta)
+        ranked = scores * self._weights
+        ranked[self._archived] = -np.inf
 
-        chunk_ids = [meta[i]["chunkId"] for i in top_indices]
-        texts = await self._store.batch_get_texts(chunk_ids)
-
-        hits = [
-            SearchHit(
-                chunk_id=meta[i]["chunkId"],
-                source_url=meta[i].get("sourceUrl", ""),
-                text=texts.get(meta[i]["chunkId"], {}).get("text", ""),
-                score=float(scores[i]),
-                title=texts.get(meta[i]["chunkId"], {}).get("title", ""),
-            )
-            for i in top_indices
+        # Expired offers are only known once their text is read, so candidates
+        # are screened in growing batches until ``top_k`` hits are found.
+        order = [
+            i
+            for i in self._top_k_indices(ranked, max(MAX_SEARCH_CANDIDATES, top_k))
+            if not self._archived[i]
         ]
-        logger.info("search complete", extra={"top_k": top_k, "hits": len(hits)})
+        day = today or today_jst()
+        if day != self._verdict_day:
+            self._page_expired = {}
+            self._verdict_day = day
+        # This search's verdicts: the cached ones plus any judged now.
+        page_expired = dict(self._page_expired)
+        hits: list[SearchHit] = []
+        expired = 0
+        pos, batch_size = 0, top_k * 3 + 5
+        while pos < len(order) and len(hits) < top_k:
+            batch = order[pos : pos + batch_size]
+            pos += len(batch)
+            batch_size *= 2
+            found, dropped = await self._screen(batch, meta, scores, day, page_expired)
+            hits.extend(found[: top_k - len(hits)])
+            expired += dropped
+        logger.info(
+            "search complete",
+            extra={"top_k": top_k, "hits": len(hits), "expired_dropped": expired},
+        )
         return hits
+
+    async def _screen(
+        self,
+        batch: list[int],
+        meta: list[dict[str, Any]],
+        scores: np.ndarray,
+        day: date,
+        page_expired: dict[str, bool],
+    ) -> tuple[list[SearchHit], int]:
+        """Read ``batch``'s texts and return its hits minus expired offers.
+
+        A page states its period once (often in its first chunk), so a
+        time-bound page is judged on all of its chunks, not only the one that
+        matched. ``page_expired`` holds this search's verdicts; complete ones
+        are also cached on the searcher for later searches.
+        """
+        urls = {i: meta[i].get("sourceUrl", "") for i in batch}
+        new_pages = {u for u in urls.values() if is_time_bound(u) and u not in page_expired}
+        page_ids = {
+            page: self._page_chunks.get(page, [])[:MAX_PAGE_CHUNKS_FOR_PERIOD]
+            for page in new_pages
+        }
+        wanted = [meta[i]["chunkId"] for i in batch] + [
+            cid for ids in page_ids.values() for cid in ids
+        ]
+        texts = await self._store.batch_get_texts(list(dict.fromkeys(wanted)))
+        for page, ids in page_ids.items():
+            page_text = "\n".join(texts.get(cid, {}).get("text", "") for cid in ids)
+            page_expired[page] = has_expired(page_text, day)
+            # Cache only a verdict from the whole page (with chunks unread either
+            # verdict may be wrong, so the page is read again next time), and
+            # only if no other search has since moved the cache to another day
+            # or corpus while this one awaited the read.
+            if (
+                all(cid in texts for cid in ids)
+                and self._verdict_day == day
+                and self._index_for is meta
+            ):
+                self._page_expired[page] = page_expired[page]
+        hits: list[SearchHit] = []
+        dropped = 0
+        for i in batch:
+            if page_expired.get(urls[i], False):
+                dropped += 1
+                continue
+            entry = texts.get(meta[i]["chunkId"], {})
+            hits.append(
+                SearchHit(
+                    chunk_id=meta[i]["chunkId"],
+                    source_url=urls[i],
+                    text=entry.get("text", ""),
+                    score=float(scores[i]),
+                    title=entry.get("title", ""),
+                )
+            )
+        return hits, dropped
 
     async def _load_vectors(self) -> tuple[np.ndarray, list[dict[str, Any]]]:
         """Load the corpus from memory, /tmp, S3, or DynamoDB (in priority order)."""

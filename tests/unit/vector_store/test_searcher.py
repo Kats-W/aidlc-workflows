@@ -1,3 +1,4 @@
+# ruff: noqa: RUF001  -- Japanese date text uses full-width punctuation
 """Unit tests for :mod:`src.vector_store.searcher` (cosine search + /tmp cache)."""
 
 from __future__ import annotations
@@ -5,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from datetime import date
 from unittest.mock import AsyncMock
 
 import numpy as np
@@ -242,3 +244,178 @@ async def test_search_reweights_authoritative_above_column() -> None:
     searcher = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
     hits = await searcher.search([1.0, 0.0], top_k=2)
     assert hits[0].chunk_id == "auth"  # reweighted above the higher-cosine column
+
+
+def test_source_weight_treats_programs_and_landing_pages_as_time_bound() -> None:
+    campaign = source_weight("https://www.jibunbank.co.jp/campaign/2026/x/")
+    assert source_weight("https://www.jibunbank.co.jp/program/set_deposit/") == campaign
+    assert source_weight("https://www.jibunbank.co.jp/pc/landing/fuyubo/") == campaign
+    assert source_weight("https://www.jibunbank.co.jp/fair/20161201_winter_bonus/") == campaign
+
+
+_TODAY = date(2026, 12, 13)
+
+
+def _corpus(*rows: tuple[str, str, str, list[float]]) -> list[dict]:
+    return [
+        {"chunkId": cid, "sourceUrl": url, "text": text, "embedding": emb}
+        for cid, url, text, emb in rows
+    ]
+
+
+async def test_search_never_returns_archived_pages() -> None:
+    items = _corpus(
+        ("old", "https://x/program/foreign_deposit_debut/old/201803/", "特典", [1.0, 0.0, 0.0]),
+        ("cur", "https://x/products/foreign_deposit/", "外貨預金", [0.6, 0.4, 0.0]),
+    )
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=5, today=_TODAY)
+    assert [h.chunk_id for h in hits] == ["cur"]
+
+
+async def test_search_drops_time_bound_pages_whose_period_ended() -> None:
+    items = _corpus(
+        (
+            "ended",
+            "https://x/program/set_deposit/foreign_deposit/",
+            "円定期セットキャンペーン 2021年12月1日(水)～2022年1月31日(月)",
+            [1.0, 0.0, 0.0],
+        ),
+        (
+            "running",
+            "https://x/campaign/2026/winter/",
+            "冬の特別企画 2026年11月1日～2027年1月31日",
+            [0.95, 0.05, 0.0],
+        ),
+        ("undated", "https://x/landing/fuyubo/", "冬の特別企画", [0.9, 0.1, 0.0]),
+        # A past date on a non-campaign page is history, not an offer: kept.
+        (
+            "rate",
+            "https://x/products/yen_deposit/",
+            "2021年12月1日～2022年1月31日の金利",
+            [0.85, 0.15, 0.0],
+        ),
+    )
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=5, today=_TODAY)
+    # "rate" ranks first: product pages outweigh time-bound ones.
+    assert [h.chunk_id for h in hits] == ["rate", "running", "undated"]
+
+
+async def test_search_reaches_past_many_expired_candidates() -> None:
+    # 20 expired offers outrank the one valid page: the search keeps screening
+    # past the first batch (top_k * 3 + 5 = 20 candidates) instead of
+    # returning nothing.
+    expired = [
+        (f"e{i}", f"https://x/campaign/2020/{i}/", "2020年1月1日～2020年2月1日", [1.0, 0.0, 0.0])
+        for i in range(20)
+    ]
+    items = _corpus(*expired, ("ok", "https://x/products/a/", "a", [0.5, 0.5, 0.0]))
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=5, today=_TODAY)
+    assert [h.chunk_id for h in hits] == ["ok"]
+
+
+async def test_search_fills_top_k_past_dropped_candidates() -> None:
+    expired = [
+        (f"e{i}", f"https://x/campaign/2020/{i}/", "2020年1月1日～2020年2月1日", [1.0, 0.0, 0.0])
+        for i in range(3)
+    ]
+    items = _corpus(
+        *expired, ("a", "u-a", "alpha", [0.5, 0.5, 0.0]), ("b", "u-b", "b", [0.1, 0.9, 0.0])
+    )
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY)
+    assert [h.chunk_id for h in hits] == ["a", "b"]
+
+
+async def test_search_judges_a_time_bound_page_on_all_its_chunks() -> None:
+    # The period is only in the page's first chunk; the chunk that matches the
+    # query has no date. The whole page has ended, so neither is returned.
+    page = "https://x/campaign/2021/winter/"
+    items = _corpus(
+        ("head", page, "冬のキャンペーン 2021年12月1日～2022年1月31日", [0.0, 0.0, 1.0]),
+        ("detail", page, "特典の詳細", [1.0, 0.0, 0.0]),
+        ("rate", "https://x/products/yen_deposit/", "金利", [0.7, 0.3, 0.0]),
+    )
+    store = _store_with(items)
+    s = CosineSimilaritySearcher(store)  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY)
+    assert [h.chunk_id for h in hits] == ["rate"]
+    read = store.batch_get_texts.call_args.args[0]  # type: ignore[attr-defined]
+    assert "head" in read and len(read) == len(set(read))
+
+
+async def test_search_reuses_page_verdicts_across_searches(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import src.vector_store.searcher as searcher_mod
+
+    judged: list[str] = []
+    real = searcher_mod.has_expired
+
+    def counting(text: str, day: date) -> bool:
+        judged.append(text)
+        return real(text, day)
+
+    monkeypatch.setattr(searcher_mod, "has_expired", counting)
+    page = "https://x/campaign/2021/winter/"
+    items = _corpus(
+        ("head", page, "冬のキャンペーン 2021年12月1日～2022年1月31日", [0.0, 0.0, 1.0]),
+        ("detail", page, "特典の詳細", [1.0, 0.0, 0.0]),
+        ("rate", "https://x/products/yen_deposit/", "金利", [0.7, 0.3, 0.0]),
+    )
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY)
+    hits = await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY)
+    assert [h.chunk_id for h in hits] == ["rate"]
+    assert len(judged) == 1  # the second search used the cached verdict
+    await s.search([1.0, 0.0, 0.0], top_k=1, today=date(2027, 1, 1))
+    assert len(judged) == 2  # a new day judges again
+
+
+async def test_search_does_not_cache_a_page_it_could_not_read_fully() -> None:
+    page = "https://x/campaign/2021/winter/"
+    items = _corpus(
+        ("head", page, "冬のキャンペーン 2021年12月1日～2022年1月31日", [0.0, 0.0, 1.0]),
+        ("detail", page, "特典の詳細", [1.0, 0.0, 0.0]),
+    )
+    store = _store_with(items)
+    full = store.batch_get_texts.side_effect  # type: ignore[attr-defined]
+    # First read loses the dated chunk (left unprocessed by DynamoDB).
+    store.batch_get_texts.side_effect = [  # type: ignore[attr-defined]
+        {"detail": {"text": "特典の詳細", "title": ""}},
+    ]
+    s = CosineSimilaritySearcher(store)  # type: ignore[arg-type]
+    first = await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY)
+    assert [h.chunk_id for h in first] == ["detail"]  # judged on what was read
+    assert s._page_expired == {}  # a partial read is never cached
+    store.batch_get_texts.side_effect = full  # type: ignore[attr-defined]
+    assert await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY) == []
+
+
+async def test_search_does_not_publish_a_verdict_for_a_day_that_has_passed() -> None:
+    page = "https://x/campaign/2026/winter/"
+    items = _corpus(
+        ("offer", page, "冬のキャンペーン 2026年12月1日～2026年12月13日", [1.0, 0.0, 0.0]),
+    )
+    store = _store_with(items)
+    full = store.batch_get_texts.side_effect  # type: ignore[attr-defined]
+    s = CosineSimilaritySearcher(store)  # type: ignore[arg-type]
+
+    async def read_then_day_changes(ids):  # type: ignore[no-untyped-def]
+        # While this search awaits its read, another search starts the next day.
+        await s.search([0.0, 1.0, 0.0], top_k=1, today=date(2026, 12, 14))
+        return full(ids)
+
+    calls = {"n": 0}
+
+    async def dispatch(ids):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return await read_then_day_changes(ids)
+        return full(ids)
+
+    store.batch_get_texts = dispatch  # type: ignore[attr-defined]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY)
+    assert [h.chunk_id for h in hits] == ["offer"]  # still running on 12-13
+    # The 12-13 "current" verdict must not be cached for 12-14, when it ended.
+    assert s._page_expired == {page: True}
