@@ -64,8 +64,9 @@ EMBEDDER = f"{PREFIX}-embedder"
 CONTENT_BUCKET = "au-jibun-bank-dev-crawl-content-568115736711"
 #: Hosts the crawler follows (its seed hosts).
 ALLOWED_HOSTS = frozenset({"www.jibunbank.co.jp", "help.jibunbank.co.jp"})
-#: A stub's only chunk is its title; real single-chunk pages are far longer.
-STUB_MAX_CHARS = 200
+#: Candidates to fetch: a stub's stored chunk is its title plus a body of at
+#: most 200 characters (the parser's stub limit), so 500 leaves room for the title.
+STUB_MAX_CHARS = 500
 EMBED_BATCH = 50
 #: Most redirects followed from one stub (guards against loops).
 MAX_HOPS = 10
@@ -281,7 +282,8 @@ def _apply(
 
     # Written only now, after every target is indexed: the ids in the plan are
     # safe to delete on any later run, even if their targets fail to fetch then.
-    deletes = sorted(set(stub_ids) | stale | set(earlier))
+    # Never delete what this run just indexed (an earlier plan may list it as stale).
+    deletes = sorted((set(stub_ids) | stale | set(earlier)) - new_ids)
     _write_plan(plan, deletes)
 
     if deletes:
