@@ -387,5 +387,35 @@ async def test_search_does_not_cache_a_page_it_could_not_read_fully() -> None:
     s = CosineSimilaritySearcher(store)  # type: ignore[arg-type]
     first = await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY)
     assert [h.chunk_id for h in first] == ["detail"]  # judged on what was read
+    assert s._page_expired == {}  # a partial read is never cached
     store.batch_get_texts.side_effect = full  # type: ignore[attr-defined]
     assert await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY) == []
+
+
+async def test_search_does_not_publish_a_verdict_for_a_day_that_has_passed() -> None:
+    page = "https://x/campaign/2026/winter/"
+    items = _corpus(
+        ("offer", page, "冬のキャンペーン 2026年12月1日～2026年12月13日", [1.0, 0.0, 0.0]),
+    )
+    store = _store_with(items)
+    full = store.batch_get_texts.side_effect  # type: ignore[attr-defined]
+    s = CosineSimilaritySearcher(store)  # type: ignore[arg-type]
+
+    async def read_then_day_changes(ids):  # type: ignore[no-untyped-def]
+        # While this search awaits its read, another search starts the next day.
+        await s.search([0.0, 1.0, 0.0], top_k=1, today=date(2026, 12, 14))
+        return full(ids)
+
+    calls = {"n": 0}
+
+    async def dispatch(ids):  # type: ignore[no-untyped-def]
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return await read_then_day_changes(ids)
+        return full(ids)
+
+    store.batch_get_texts = dispatch  # type: ignore[attr-defined]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY)
+    assert [h.chunk_id for h in hits] == ["offer"]  # still running on 12-13
+    # The 12-13 "current" verdict must not be cached for 12-14, when it ended.
+    assert s._page_expired == {page: True}

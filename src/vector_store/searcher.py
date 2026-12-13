@@ -219,9 +219,15 @@ class CosineSimilaritySearcher:
         for page, ids in page_ids.items():
             page_text = "\n".join(texts.get(cid, {}).get("text", "") for cid in ids)
             page_expired[page] = has_expired(page_text, day)
-            # Cache only a verdict from the whole page: with chunks unread, a
-            # "current" verdict may be wrong, so the page is read again next time.
-            if page_expired[page] or all(cid in texts for cid in ids):
+            # Cache only a verdict from the whole page (with chunks unread either
+            # verdict may be wrong, so the page is read again next time), and
+            # only if no other search has since moved the cache to another day
+            # or corpus while this one awaited the read.
+            if (
+                all(cid in texts for cid in ids)
+                and self._verdict_day == day
+                and self._index_for is meta
+            ):
                 self._page_expired[page] = page_expired[page]
         hits: list[SearchHit] = []
         dropped = 0
