@@ -15,6 +15,7 @@ confirm.
 
 from __future__ import annotations
 
+import calendar
 import re
 from datetime import date, datetime, timedelta, timezone
 
@@ -26,9 +27,12 @@ _ARCHIVE = re.compile(r"/old(?:/|$)")
 
 _JST = timezone(timedelta(hours=9))
 
-# A date: 2021年12月1日 / 12月1日 / 2021/12/1, optionally followed by a weekday
-# such as (水) or （月・祝） and a time such as 10:00.
-_YMD_KANJI = r"(?:(?P<{p}y>\d{{4}})\s*年\s*)?(?P<{p}m>\d{{1,2}})\s*月\s*(?P<{p}d>\d{{1,2}})\s*日"
+# A date: 2021年12月1日 / 12月1日 / 2017年2月末 / 2021/12/1, optionally followed by
+# a weekday such as (水) or （月・祝） and a time such as 10:00.
+_YMD_KANJI = (
+    r"(?:(?P<{p}y>\d{{4}})\s*年\s*)?(?P<{p}m>\d{{1,2}})\s*月\s*"
+    r"(?:(?P<{p}d>\d{{1,2}})\s*日|(?P<{p}e>末))"
+)
 _YMD_SLASH = r"(?P<{p}sy>\d{{4}})/(?P<{p}sm>\d{{1,2}})/(?P<{p}sd>\d{{1,2}})"
 _TAIL = r"\s*(?:[(（][^()（）]{{1,6}}[)）])?\s*(?:\d{{1,2}}[:：]\d{{2}})?\s*"
 
@@ -44,7 +48,7 @@ def _date_pattern(prefix: str) -> str:
     )
 
 
-_RANGE = re.compile(_date_pattern("a") + r"[～〜~\-－―ー]+\s*" + _date_pattern("b"))
+_RANGE = re.compile(_date_pattern("a") + r"(?:[～〜~\-－―ー]+|から)\s*" + _date_pattern("b"))
 _UNTIL = re.compile(_date_pattern("c") + r"まで")
 
 
@@ -74,13 +78,19 @@ def is_time_bound(source_url: str) -> bool:
     return any(marker in source_url for marker in TIME_BOUND_MARKERS)
 
 
+#: Day value standing for 「月末」 (the last day of the month).
+_MONTH_END = 0
+
+
 def _parts(match: re.Match[str], prefix: str) -> tuple[int | None, int, int] | None:
+    """Return (year or None, month, day); day is ``_MONTH_END`` for 「月末」."""
     if match.group(f"{prefix}m") is not None:
         year = match.group(f"{prefix}y")
+        day = match.group(f"{prefix}d")
         return (
             int(year) if year else None,
             int(match.group(f"{prefix}m")),
-            int(match.group(f"{prefix}d")),
+            int(day) if day else _MONTH_END,
         )
     if match.group(f"{prefix}sm") is not None:
         return (
@@ -93,6 +103,8 @@ def _parts(match: re.Match[str], prefix: str) -> tuple[int | None, int, int] | N
 
 def _safe_date(year: int, month: int, day: int) -> date | None:
     try:
+        if day == _MONTH_END:
+            day = calendar.monthrange(year, month)[1]
         return date(year, month, day)
     except ValueError:
         return None
@@ -102,8 +114,9 @@ def period_end_dates(text: str) -> list[date]:
     """Return the end dates of the periods stated in ``text``.
 
     Recognizes ranges (``2021年12月1日(水)～2022年1月31日(月)``,
-    ``2024年1月5日～3月31日``, ``2024/1/5～2024/3/31``) and deadlines
-    (``2025年3月31日まで``). A range whose end omits the year takes the start's
+    ``2024年1月5日～3月31日``, ``2025年12月1日から1月31日まで``,
+    ``2024/1/5～2024/3/31``) and deadlines (``2025年3月31日まで``,
+    ``2017年2月末まで``). A range whose end omits the year takes the start's
     year, or the next year when the end month is earlier than the start month.
     A deadline without a year is ignored, since it cannot be placed in time, and
     so is one in a tax note (see ``_TAX_NOTE_WINDOW``).

@@ -239,12 +239,21 @@ async def test_summarize_for_handoff_empty_when_fields_unusable(reply: str) -> N
     assert await BedrockClient(client=client).summarize_for_handoff("顧客: 質問") == ""
 
 
-async def test_summarize_for_handoff_truncates_long_text() -> None:
+async def test_summarize_for_handoff_long_values_keep_every_label() -> None:
     client = MagicMock()
-    _reply(client, '"request": "%s", "guidance": "b", "open": "c"}' % ("あ" * 2000))
+    a, i = "あ" * 2000, "い" * 2000
+    _reply(client, f'"request": "{a}", "guidance": "{i}", "open": "c"}}')
     out = await BedrockClient(client=client).summarize_for_handoff("顧客: 質問")
-    assert len(out) == HANDOFF_SUMMARY_MAX_CHARS
-    assert out.startswith("ご用件: あ")
+    assert len(out) <= HANDOFF_SUMMARY_MAX_CHARS
+    assert [line.split(":")[0] for line in out.splitlines()] == ["ご用件", "AIの案内", "未解決の点"]
+    assert out.endswith("未解決の点: c")
+
+
+@pytest.mark.parametrize("content", [[None], ["text"], [{"type": "text", "text": None}]])
+async def test_summarize_for_handoff_malformed_content_gives_no_summary(content: list) -> None:
+    client = MagicMock()
+    client.invoke_model.return_value = {"body": _mock_body({"content": content})}
+    assert await BedrockClient(client=client).summarize_for_handoff("顧客: 質問") == ""
 
 
 async def test_summarize_for_handoff_no_history_skips_model_call() -> None:

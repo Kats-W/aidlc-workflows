@@ -250,6 +250,7 @@ def test_source_weight_treats_programs_and_landing_pages_as_time_bound() -> None
     campaign = source_weight("https://www.jibunbank.co.jp/campaign/2026/x/")
     assert source_weight("https://www.jibunbank.co.jp/program/set_deposit/") == campaign
     assert source_weight("https://www.jibunbank.co.jp/pc/landing/fuyubo/") == campaign
+    assert source_weight("https://www.jibunbank.co.jp/fair/20161201_winter_bonus/") == campaign
 
 
 _TODAY = date(2026, 12, 13)
@@ -299,6 +300,20 @@ async def test_search_drops_time_bound_pages_whose_period_ended() -> None:
     hits = await s.search([1.0, 0.0, 0.0], top_k=5, today=_TODAY)
     # "rate" ranks first: product pages outweigh time-bound ones.
     assert [h.chunk_id for h in hits] == ["rate", "running", "undated"]
+
+
+async def test_search_reaches_past_many_expired_candidates() -> None:
+    # 20 expired offers outrank the one valid page: the search keeps screening
+    # past the first batch (top_k * 3 + 5 = 20 candidates) instead of
+    # returning nothing.
+    expired = [
+        (f"e{i}", f"https://x/campaign/2020/{i}/", "2020年1月1日～2020年2月1日", [1.0, 0.0, 0.0])
+        for i in range(20)
+    ]
+    items = _corpus(*expired, ("ok", "https://x/products/a/", "a", [0.5, 0.5, 0.0]))
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=5, today=_TODAY)
+    assert [h.chunk_id for h in hits] == ["ok"]
 
 
 async def test_search_fills_top_k_past_dropped_candidates() -> None:

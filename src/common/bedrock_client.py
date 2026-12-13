@@ -57,6 +57,10 @@ _STREAM_END: object = object()
 #: chat text allows up to 6,000 characters; 600 keeps it readable at a glance.
 HANDOFF_SUMMARY_MAX_CHARS = 600
 
+#: Per-value cap; three capped values and their labels stay within
+#: ``HANDOFF_SUMMARY_MAX_CHARS``.
+HANDOFF_SUMMARY_FIELD_MAX_CHARS = 190
+
 #: Fixed labels of the hand-off summary, in display order, keyed by JSON field.
 HANDOFF_SUMMARY_FIELDS: tuple[tuple[str, str], ...] = (
     ("request", "ご用件"),
@@ -81,8 +85,9 @@ def _format_handoff_summary(raw: str) -> str:
         if not isinstance(value, str) or not value.strip():
             logger.warning("hand-off summary lacks a field; no summary", extra={"field": key})
             return ""
-        lines.append(f"{label}: {' '.join(value.split())}")
-    return "\n".join(lines)[:HANDOFF_SUMMARY_MAX_CHARS]
+        # Cap each value, not the joined text, so no label is ever cut off.
+        lines.append(f"{label}: {' '.join(value.split())[:HANDOFF_SUMMARY_FIELD_MAX_CHARS]}")
+    return "\n".join(lines)
 
 
 #: Japan Standard Time (no DST), used to date-stamp the RAG prompt so the model
@@ -340,11 +345,17 @@ class BedrockClient:
             )
             body = json.loads(response["body"].read())
             blocks = body["content"]
-            return "".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+            return "".join(
+                str(b.get("text", ""))
+                for b in blocks
+                if isinstance(b, dict) and b.get("type") == "text"
+            )
 
         try:
             text = await asyncio.to_thread(_invoke)
-        except (ClientError, BotoCoreError, KeyError, ValueError, TypeError):
+        except (ClientError, BotoCoreError, KeyError, ValueError, TypeError, AttributeError):
+            # Best-effort: any failure or malformed response means no summary,
+            # never a failed hand-off.
             logger.warning("summarize_for_handoff failed; no summary", exc_info=True)
             return ""
         return _format_handoff_summary("{" + text)

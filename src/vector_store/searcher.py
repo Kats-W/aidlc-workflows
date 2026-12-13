@@ -62,6 +62,7 @@ _SOURCE_WEIGHT_RULES: tuple[tuple[str, float], ...] = (
     # Bank programs and landing pages are time-bound offers like campaigns.
     ("/program/", 0.70),
     ("/landing/", 0.70),
+    ("/fair/", 0.70),
     # Time-bound announcements / news (e.g. historical rate-change notices) must
     # not outrank the current rate pages for factual questions.
     ("/announcement/", 0.68),
@@ -72,6 +73,9 @@ _SOURCE_WEIGHT_RULES: tuple[tuple[str, float], ...] = (
 
 #: Chunks of one time-bound page read to find its period (bounds the extra reads).
 MAX_PAGE_CHUNKS_FOR_PERIOD: int = 40
+
+#: Upper bound on candidates examined to fill ``top_k`` past expired offers.
+MAX_SEARCH_CANDIDATES: int = 200
 
 
 def source_weight(source_url: str) -> float:
@@ -150,40 +154,64 @@ class CosineSimilaritySearcher:
         ranked = scores * self._weights
         ranked[self._archived] = -np.inf
 
-        # Expired offers are only known once their text is read, so take extra
-        # candidates and drop them afterwards. A page states its period once
-        # (often in its first chunk), so a time-bound page is judged on all of
-        # its chunks, not only the one that matched.
-        candidates = [
-            i for i in self._top_k_indices(ranked, top_k * 2 + 5) if not self._archived[i]
+        # Expired offers are only known once their text is read, so candidates
+        # are screened in growing batches until ``top_k`` hits are found.
+        order = [
+            i
+            for i in self._top_k_indices(ranked, max(MAX_SEARCH_CANDIDATES, top_k))
+            if not self._archived[i]
         ]
-        urls = {i: meta[i].get("sourceUrl", "") for i in candidates}
-        time_bound_pages = {u for u in urls.values() if is_time_bound(u)}
-        chunk_ids = [meta[i]["chunkId"] for i in candidates]
-        siblings = [
-            cid
-            for page in time_bound_pages
-            for cid in self._page_chunks.get(page, [])[:MAX_PAGE_CHUNKS_FOR_PERIOD]
-        ]
-        texts = await self._store.batch_get_texts(list(dict.fromkeys(chunk_ids + siblings)))
-
         day = today or today_jst()
-        expired_pages = {
-            page
-            for page in time_bound_pages
-            if has_expired(
-                "\n".join(
-                    texts.get(cid, {}).get("text", "")
-                    for cid in self._page_chunks.get(page, [])[:MAX_PAGE_CHUNKS_FOR_PERIOD]
-                ),
-                day,
-            )
-        }
+        page_expired: dict[str, bool] = {}
         hits: list[SearchHit] = []
         expired = 0
-        for i in candidates:
-            if urls[i] in expired_pages:
-                expired += 1
+        pos, batch_size = 0, top_k * 3 + 5
+        while pos < len(order) and len(hits) < top_k:
+            batch = order[pos : pos + batch_size]
+            pos += len(batch)
+            batch_size *= 2
+            found, dropped = await self._screen(batch, meta, scores, day, page_expired)
+            hits.extend(found[: top_k - len(hits)])
+            expired += dropped
+        logger.info(
+            "search complete",
+            extra={"top_k": top_k, "hits": len(hits), "expired_dropped": expired},
+        )
+        return hits
+
+    async def _screen(
+        self,
+        batch: list[int],
+        meta: list[dict[str, Any]],
+        scores: np.ndarray,
+        day: date,
+        page_expired: dict[str, bool],
+    ) -> tuple[list[SearchHit], int]:
+        """Read ``batch``'s texts and return its hits minus expired offers.
+
+        A page states its period once (often in its first chunk), so a
+        time-bound page is judged on all of its chunks, not only the one that
+        matched. ``page_expired`` caches the verdict per page across batches.
+        """
+        urls = {i: meta[i].get("sourceUrl", "") for i in batch}
+        new_pages = {u for u in urls.values() if is_time_bound(u) and u not in page_expired}
+        page_ids = {
+            page: self._page_chunks.get(page, [])[:MAX_PAGE_CHUNKS_FOR_PERIOD]
+            for page in new_pages
+        }
+        wanted = [meta[i]["chunkId"] for i in batch] + [
+            cid for ids in page_ids.values() for cid in ids
+        ]
+        texts = await self._store.batch_get_texts(list(dict.fromkeys(wanted)))
+        for page, ids in page_ids.items():
+            page_text = "\n".join(texts.get(cid, {}).get("text", "") for cid in ids)
+            page_expired[page] = has_expired(page_text, day)
+
+        hits: list[SearchHit] = []
+        dropped = 0
+        for i in batch:
+            if page_expired.get(urls[i], False):
+                dropped += 1
                 continue
             entry = texts.get(meta[i]["chunkId"], {})
             hits.append(
@@ -195,13 +223,7 @@ class CosineSimilaritySearcher:
                     title=entry.get("title", ""),
                 )
             )
-            if len(hits) == top_k:
-                break
-        logger.info(
-            "search complete",
-            extra={"top_k": top_k, "hits": len(hits), "expired_dropped": expired},
-        )
-        return hits
+        return hits, dropped
 
     async def _load_vectors(self) -> tuple[np.ndarray, list[dict[str, Any]]]:
         """Load the corpus from memory, /tmp, S3, or DynamoDB (in priority order)."""
