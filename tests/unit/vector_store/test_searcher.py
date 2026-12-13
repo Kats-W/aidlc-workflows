@@ -246,11 +246,29 @@ async def test_search_reweights_authoritative_above_column() -> None:
     assert hits[0].chunk_id == "auth"  # reweighted above the higher-cosine column
 
 
-def test_source_weight_treats_programs_and_landing_pages_as_time_bound() -> None:
+def test_source_weight_ranks_programs_between_campaigns_and_neutral_pages() -> None:
+    # Standing programs often state no period; the campaign-level penalty pushed
+    # them out of the answer sources. Ended ones are dropped by their period.
     campaign = source_weight("https://www.jibunbank.co.jp/campaign/2026/x/")
-    assert source_weight("https://www.jibunbank.co.jp/program/set_deposit/") == campaign
-    assert source_weight("https://www.jibunbank.co.jp/pc/landing/fuyubo/") == campaign
-    assert source_weight("https://www.jibunbank.co.jp/fair/20161201_winter_bonus/") == campaign
+    for url in (
+        "https://www.jibunbank.co.jp/program/ginpay/",
+        "https://www.jibunbank.co.jp/landing/kinri_up_tokuten/",
+        "https://www.jibunbank.co.jp/fair/20161201_winter_bonus/",
+    ):
+        assert campaign < source_weight(url) < 1.0
+
+
+@pytest.mark.parametrize("path", ["/landing/stale_lp/", "/program/stale/", "/fair/stale/"])
+async def test_canonical_page_outranks_a_slightly_closer_undated_offer_page(path: str) -> None:
+    items = [
+        {"chunkId": "lp", "sourceUrl": "https://www.jibunbank.co.jp" + path,
+         "text": "lp", "embedding": [0.99, 0.141]},
+        {"chunkId": "prod", "sourceUrl": "https://www.jibunbank.co.jp/products/yen_deposit/",
+         "text": "prod", "embedding": [0.85, 0.527]},
+    ]
+    searcher = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await searcher.search([1.0, 0.0], top_k=2, today=_TODAY)
+    assert [h.chunk_id for h in hits] == ["prod", "lp"]
 
 
 _TODAY = date(2026, 12, 13)
@@ -299,7 +317,8 @@ async def test_search_drops_time_bound_pages_whose_period_ended() -> None:
     s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
     hits = await s.search([1.0, 0.0, 0.0], top_k=5, today=_TODAY)
     # "rate" ranks first: product pages outweigh time-bound ones.
-    assert [h.chunk_id for h in hits] == ["rate", "running", "undated"]
+    # /landing/ is down-weighted less than /campaign/.
+    assert [h.chunk_id for h in hits] == ["rate", "undated", "running"]
 
 
 async def test_search_reaches_past_many_expired_candidates() -> None:

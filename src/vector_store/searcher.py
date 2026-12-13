@@ -59,10 +59,13 @@ _SOURCE_WEIGHT_RULES: tuple[tuple[str, float], ...] = (
     ("/products/", 1.12),
     ("help.jibunbank.co.jp", 1.10),
     ("/campaign/", 0.70),
-    # Bank programs and landing pages are time-bound offers like campaigns.
-    ("/program/", 0.70),
-    ("/landing/", 0.70),
-    ("/fair/", 0.70),
+    # /program/, /landing/ and /fair/ pages are down-weighted less than
+    # campaigns: many describe standing programs (e.g. au PAY 連携優遇) with no
+    # stated period, and the ended ones are dropped by their period (see
+    # time_bound). Undated stale pages still rank below the canonical pages.
+    ("/program/", 0.85),
+    ("/landing/", 0.85),
+    ("/fair/", 0.85),
     # Time-bound announcements / news (e.g. historical rate-change notices) must
     # not outrank the current rate pages for factual questions.
     ("/announcement/", 0.68),

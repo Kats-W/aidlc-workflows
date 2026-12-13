@@ -78,3 +78,80 @@ def test_other_tax_wording_does_not_hide_a_deadline() -> None:
     assert period_end_dates("申込期限は2025年3月31日まで。税引後の金利です。") == [
         date(2025, 3, 31)
     ]
+
+
+def test_period_pointing_to_another_page_is_not_this_pages_period() -> None:
+    # /program/20250301_debut/: the old period sends earlier customers elsewhere.
+    text = (
+        "本ページは2026年9月1日以降に当社の口座を開設されたお客さまが対象となります。"
+        "2026年3月1日～2026年8月31日までに口座開設されたお客さまはこちらをご確認ください。"
+    )
+    assert period_end_dates(text) == []
+    assert not has_expired(text, TODAY)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Campaigns state their own period as who qualifies: it still counts.
+        "このキャンペーンは、2012年10月1日〜2013年1月31日までに口座を開設したお客さまが対象となります",
+        "キャンペーン期間 2016年8月1日（月）～2016年10月31日（月） 新規で口座を開設されたお客さま",
+        "2025年6月1日（日）～2026年6月14日（日）に口座振替による引落としがないこと",
+    ],
+)
+def test_customer_wording_without_a_cross_reference_still_counts(text: str) -> None:
+    assert period_end_dates(text)
+    assert has_expired(text, TODAY)
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "までに口座開設されたお客さまはこちらをご確認ください。",
+        "までに口座開設されたお客さまは こちら",  # a link split off by the crawler
+        "までに口座開設されたお客さまは、こちらをご確認ください。",
+        "までに口座開設されたお客さまはこちらのページをご確認ください。",
+        "に新規でauじぶん銀行の口座を開設された方は以下をご確認ください。",
+        # A long qualifier (about 50 characters) before the hand-off.
+        "までに今回auじぶん銀行アプリまたはインターネットバンキングから円普通預金口座を"
+        "新規で開設されたお客さまはこちら",
+    ],
+)
+def test_cross_reference_wordings(tail: str) -> None:
+    assert period_end_dates("2026年3月1日～2026年8月31日" + tail) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A campaign period followed by a link label is the campaign's own period.
+        "キャンペーン期間：2025年10月1日～2025年12月31日 対象となる方はこちら",
+        "2025年10月1日～2025年12月31日！ 口座開設がまだの方はこちら",
+        # 「こちら」「以下」 that is not a link: the campaign's own period.
+        "2025年10月1日～2025年12月31日までにお申込みいただいた方はこちらの特典の対象となります",
+        "2025年10月1日～2025年12月31日までにお申込みいただいた方は以下の特典の対象となります",
+        # The same with a space left by a split <span>.
+        "2025年10月1日～2025年12月31日までにお申込みいただいた方はこちら の特典の対象となります",
+        "2025年10月1日～2025年12月31日までにお申込みいただいた方は以下\u3000の特典の対象となります",
+        # A call to action is the campaign's own deadline, not a hand-off.
+        "2025年10月1日～2025年12月31日までに口座を開設された方はこちらからエントリーしてください",
+        # The qualifier is on the next line: not attached to this period.
+        "2025年10月1日～2025年12月31日\nにお申込みいただいた方はこちらをご確認ください",
+        "2025年10月1日～2025年12月31日までに口座を開設された方は"
+        "こちらをご確認のうえエントリーしてください",
+        "2025年10月1日～2025年12月31日まで\rにお申込みいただいた方はこちらをご確認ください",
+        "2025年10月1日～2025年12月31日まで\u2028にお申込みいただいた方はこちらをご確認ください",
+    ],
+)
+def test_link_label_after_a_campaign_period_does_not_hide_it(text: str) -> None:
+    # A period ending in まで is read as both a range and a deadline: compare as a set.
+    assert set(period_end_dates(text)) == {date(2025, 12, 31)}
+    assert has_expired(text, TODAY)
+
+
+def test_cross_reference_must_follow_the_period_in_the_same_sentence() -> None:
+    text = (
+        "キャンペーン期間：2026年8月3日～2026年9月30日\n"
+        "以前に口座を開設されたお客さまはこちら"
+    )
+    assert period_end_dates(text) == [date(2026, 9, 30)]
