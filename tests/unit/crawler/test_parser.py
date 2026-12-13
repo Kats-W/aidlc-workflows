@@ -156,6 +156,7 @@ def test_refresh_target_resolves_a_relative_url() -> None:
     [
         '<meta http-equiv="Refresh" content="0;URL=\'https://x/a/#top\'">',
         '<meta HTTP-EQUIV="refresh" content="3; url = https://x/a/">',
+        '<meta http-equiv="refresh" content="0,url=https://x/a/">',
     ],
 )
 def test_refresh_target_variants(meta: str) -> None:
@@ -169,6 +170,13 @@ def test_refresh_target_variants(meta: str) -> None:
     [
         "<html><head><title>t</title></head><body>本文</body></html>",
         '<html><head><meta http-equiv="refresh" content="300"></head></html>',  # reload only
+        # A timed refresh is a notice, not a redirect.
+        '<html><head><meta http-equiv="refresh" content="300; url=/later/"></head></html>',
+        '<html><head><meta http-equiv="refresh" content="0; noturl=/x/"></head></html>',
+        # A page with content stays a page even if it refreshes.
+        '<html><head><meta http-equiv="refresh" content="0; url=/x/"></head><body>'
+        + "本文" * 200
+        + "</body></html>",
         '<html><head><meta http-equiv="refresh" content="0; url=javascript:x()"></head></html>',
     ],
 )

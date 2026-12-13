@@ -18,12 +18,14 @@ This script does once what the fixed crawler now does on every crawl:
      the ContentDiff table and the S3 chunk text.
 
 The embedder is invoked synchronously, one batch at a time, so concurrent
-patches cannot overwrite each other's vector-cache update.
+patches cannot overwrite each other's vector-cache update. Do not run this
+while the crawler runs: both write ``_state/aliases.json``.
 
 Dry-run by default; pass --apply to write.
 
     export AWS_REGION=ap-northeast-1
     uv run python scripts/backfill_redirect_aliases.py            # report only
+    uv run python scripts/backfill_redirect_aliases.py --dump=out.json  # and save findings
     uv run python scripts/backfill_redirect_aliases.py --apply
 """
 
@@ -40,7 +42,8 @@ import boto3
 import httpx
 from botocore.config import Config
 
-from src.crawler.aliases import AliasRegistry
+from src.common.errors import ParseError
+from src.crawler.aliases import MAX_HOPS, AliasRegistry
 from src.crawler.handler import _HTML_CONTENT_TYPES, _normalize_url
 from src.crawler.parser import ContentChunk, ContentParser
 from src.crawler.robots import USER_AGENT
@@ -52,6 +55,8 @@ VECTOR_STORE = f"{PREFIX}-vector-store"
 CONTENT_DIFF = f"{PREFIX}-content-diff"
 EMBEDDER = f"{PREFIX}-embedder"
 CONTENT_BUCKET = "au-jibun-bank-dev-crawl-content-568115736711"
+#: Hosts the crawler follows (its seed hosts).
+ALLOWED_HOSTS = frozenset({"www.jibunbank.co.jp", "help.jibunbank.co.jp"})
 #: A stub's only chunk is its title; real single-chunk pages are far longer.
 STUB_MAX_CHARS = 200
 EMBED_BATCH = 50
@@ -94,47 +99,68 @@ async def _get(client: httpx.AsyncClient, url: str) -> bytes | None:
     return resp.content if any(ct in ctype for ct in _HTML_CONTENT_TYPES) else None
 
 
+def _variants(url: str) -> list[str]:
+    """Return the stored keys a page may sit under (old http:// copies too)."""
+    https = _normalize_url(url)
+    return [https, "http://" + https.removeprefix("https://")]
+
+
 async def _collect(
     pages: dict[str, list[tuple[str, int]]], parser: ContentParser, registry: AliasRegistry
 ) -> tuple[list[str], dict[str, list[ContentChunk]], list[str]]:
-    """Return ``(stub chunk ids, {target: chunks}, notes)`` and fill ``registry``."""
+    """Return ``(stub chunk ids, {final page: chunks}, notes)`` and fill ``registry``."""
     candidates = sorted(
         url for url, chunks in pages.items() if len(chunks) == 1 and chunks[0][1] <= STUB_MAX_CHARS
     )
     print(f"candidate stubs (one short chunk): {len(candidates)}")
-    stub_ids: list[str] = []
-    targets: set[str] = set()
+    stub_ids: set[str] = set()
     notes: list[str] = []
+    html_of: dict[str, bytes] = {}
     async with httpx.AsyncClient(
         timeout=30, follow_redirects=True, headers={"User-Agent": USER_AGENT}
     ) as client:
-        for url in candidates:
-            html = await _get(client, url)
-            if html is None:
-                continue
-            target = parser.refresh_target(html, url)
-            if target is None:
-                continue
-            norm = _normalize_url(target)
-            stub_ids.extend(cid for cid, _ in pages[url])
-            if httpx.URL(norm).host != httpx.URL(_normalize_url(url)).host:
-                notes.append(f"other host, stub only deleted: {url} -> {norm}")
-                continue
-            registry.record(_normalize_url(url), norm, parser.page_name(html))
-            targets.add(norm)
-        print(f"redirect stubs: {len(stub_ids)}; targets: {len(targets)}")
 
-        target_chunks: dict[str, list[ContentChunk]] = {}
-        for target in sorted(targets):
-            html = await _get(client, target)
-            if html is None:
-                notes.append(f"target not fetched, left for the crawler: {target}")
-                continue
-            if parser.refresh_target(html, target) is not None:
-                notes.append(f"target is itself a stub, left for the crawler: {target}")
-                continue
-            target_chunks[target] = parser.parse(html, target, registry.names_for(target))
-    return stub_ids, target_chunks, notes
+        async def fetch(url: str) -> bytes | None:
+            if url not in html_of:
+                html = await _get(client, url)
+                if html is None:
+                    return None
+                html_of[url] = html
+            return html_of[url]
+
+        # Follow each stub through any chain to the page that holds content.
+        finals: set[str] = set()
+        for start in candidates:
+            url = _normalize_url(start)
+            for _ in range(MAX_HOPS):
+                html = await fetch(url)
+                if html is None:
+                    notes.append(f"not fetched, left as is: {url}")
+                    break
+                target = parser.refresh_target(html, url)
+                if target is None:
+                    if url != _normalize_url(start):
+                        finals.add(url)
+                    break
+                norm = _normalize_url(target)
+                for key in _variants(url):
+                    stub_ids.update(cid for cid, _ in pages.get(key, []))
+                if httpx.URL(norm).host not in ALLOWED_HOSTS:
+                    notes.append(f"other host, stub only deleted: {url} -> {norm}")
+                    registry.forget(url)
+                    break
+                registry.record(url, norm, parser.page_name(html))
+                url = norm
+        print(f"redirect stub chunks: {len(stub_ids)}; final pages: {len(finals)}")
+
+    # Parse only after every name is known: chains can add names late.
+    target_chunks: dict[str, list[ContentChunk]] = {}
+    for final in sorted(finals):
+        try:
+            target_chunks[final] = parser.parse(html_of[final], final, registry.names_for(final))
+        except ParseError:
+            notes.append(f"final page has no text, stubs only deleted: {final}")
+    return sorted(stub_ids), target_chunks, notes
 
 
 def _payload_item(chunk: ContentChunk) -> dict[str, object]:
@@ -154,22 +180,34 @@ def _apply(
     pages: dict[str, list[tuple[str, int]]],
     registry: AliasRegistry,
 ) -> None:
+    """Write in an order a rerun can recover from.
+
+    Aliases first, then each upsert batch with its ContentDiff and S3 writes,
+    and the deletions last: if anything fails midway, the stubs are still
+    stored, so a rerun finds them again and redoes the (idempotent) upserts.
+    """
     upserts = [c for chunks in target_chunks.values() for c in chunks]
-    # A target that now yields fewer chunks would keep stale tail chunks.
     new_ids = {c.chunk_id for c in upserts}
-    stale = [
-        cid for url in target_chunks for cid, _ in pages.get(url, []) if cid not in new_ids
-    ]
-    deletes = sorted(set(stub_ids) | set(stale))
+    # Stale chunks of a final page: a shorter page now, or an old http:// copy.
+    stale = {
+        cid
+        for url in target_chunks
+        for key in _variants(url)
+        for cid, _ in pages.get(key, [])
+        if cid not in new_ids
+    }
+    deletes = sorted(set(stub_ids) | stale)
+
+    s3 = boto3.client("s3")
+    asyncio.run(CrawlStateStore(bucket=CONTENT_BUCKET, client=s3).save_aliases(registry.to_dict()))
+    print("aliases saved")
 
     lam = boto3.client("lambda", config=Config(read_timeout=900, retries={"max_attempts": 0}))
-    items = [_payload_item(c) for c in upserts]
-    starts = list(range(0, max(len(items), 1), EMBED_BATCH))
-    for n, start in enumerate(starts):
-        payload = {
-            "upsert": items[start : start + EMBED_BATCH],
-            "delete": deletes if n == 0 else [],
-        }
+    diff = boto3.resource("dynamodb", config=_CFG).Table(CONTENT_DIFF)
+    store = S3ContentStore(bucket=CONTENT_BUCKET, client=s3)
+    parser = ContentParser()
+
+    def embed(payload: dict[str, object], label: str) -> None:
         resp = lam.invoke(
             FunctionName=EMBEDDER,
             InvocationType="RequestResponse",
@@ -177,36 +215,39 @@ def _apply(
         )
         body = resp["Payload"].read().decode("utf-8")
         if resp.get("FunctionError"):
-            sys.exit(f"embedder failed on batch {n}: {body}")
-        print(f"  embedder batch {n + 1}/{len(starts)}: {body}")
+            sys.exit(f"embedder failed on {label}: {body}\nrerun the script to resume")
+        print(f"  embedder {label}: {body}")
 
-    diff = boto3.resource("dynamodb", config=_CFG).Table(CONTENT_DIFF)
-    with diff.batch_writer(overwrite_by_pkeys=["chunkId"]) as batch:
-        for c in upserts:
-            batch.put_item(
-                Item={
-                    "chunkId": c.chunk_id,
-                    "sourceUrl": c.source_url,
-                    "contentHash": c.content_hash,
-                }
-            )
-        for cid in deletes:
-            batch.delete_item(Key={"chunkId": cid})
-
-    s3 = boto3.client("s3")
-    store = S3ContentStore(bucket=CONTENT_BUCKET, client=s3)
-    parser = ContentParser()
-
-    async def _store() -> None:
-        for c in upserts:
+    async def put_texts(batch: list[ContentChunk]) -> None:
+        for c in batch:
             await store.put(store.build_key(parser.compute_hash(c.source_url), c.chunk_id), c.text)
-        for cid in deletes:
+
+    async def delete_texts(ids: list[str]) -> None:
+        for cid in ids:
             await store.delete(store.build_key(cid.split("#", 1)[0], cid))
 
-    asyncio.run(_store())
-    state = CrawlStateStore(bucket=CONTENT_BUCKET, client=s3)
-    asyncio.run(state.save_aliases(registry.to_dict()))
-    print(f"applied: upserted {len(upserts)}, deleted {len(deletes)}, aliases saved")
+    starts = list(range(0, len(upserts), EMBED_BATCH))
+    for n, start in enumerate(starts):
+        batch = upserts[start : start + EMBED_BATCH]
+        embed({"upsert": [_payload_item(c) for c in batch], "delete": []}, f"{n + 1}/{len(starts)}")
+        with diff.batch_writer(overwrite_by_pkeys=["chunkId"]) as writer:
+            for c in batch:
+                writer.put_item(
+                    Item={
+                        "chunkId": c.chunk_id,
+                        "sourceUrl": c.source_url,
+                        "contentHash": c.content_hash,
+                    }
+                )
+        asyncio.run(put_texts(batch))
+
+    if deletes:
+        embed({"upsert": [], "delete": deletes}, "deletes")
+        with diff.batch_writer(overwrite_by_pkeys=["chunkId"]) as writer:
+            for cid in deletes:
+                writer.delete_item(Key={"chunkId": cid})
+        asyncio.run(delete_texts(deletes))
+    print(f"applied: upserted {len(upserts)}, deleted {len(deletes)}")
 
 
 def main() -> None:
@@ -221,6 +262,20 @@ def main() -> None:
         print("  note:", note)
     for target, chunks in sorted(target_chunks.items())[:20]:
         print(f"  {target}: {len(chunks)} chunks, names {registry.names_for(target)}")
+    dump = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--dump=")), None)
+    if dump:
+        with open(dump, "w", encoding="utf-8") as f:
+            json.dump(
+                {
+                    "stub_ids": stub_ids,
+                    "aliases": registry.to_dict(),
+                    "targets": {
+                        t: [_payload_item(c) for c in cs] for t, cs in target_chunks.items()
+                    },
+                },
+                f,
+                ensure_ascii=False,
+            )
     if not apply:
         print("dry run: pass --apply to write")
         return

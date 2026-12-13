@@ -28,7 +28,11 @@ DEFAULT_OVERLAP_CHARS: int = 200
 #: HTML elements whose contents are never part of the body text.
 _NON_CONTENT_TAGS: tuple[str, ...] = ("script", "style", "noscript", "nav", "footer", "header")
 #: The URL in a meta refresh ``content`` such as ``0; url=/landing/x/``.
-_REFRESH_URL = re.compile(r"url\s*=\s*(\S+)", re.IGNORECASE)
+_REFRESH = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*[;,]\s*url\s*=\s*(\S+)", re.IGNORECASE)
+#: A refresh slower than this is a timed reload or notice, not a redirect.
+_REFRESH_MAX_DELAY_S = 5.0
+#: A page with more body text than this is a real page even if it refreshes.
+_STUB_MAX_BODY_CHARS = 200
 #: The site name after a page title: 「au PAY 連携優遇プログラム | auじぶん銀行」.
 _SITE_SUFFIX = re.compile(r"\s*[|\uff5c]\s*(?:au)?じぶん銀行\s*$")
 #: Label for the other names of a page, prefixed to each of its chunks.
@@ -141,7 +145,9 @@ class ContentParser:
 
         Such a page is a redirect stub: it has a title but no body, and the
         browser moves on to the target at once. ``httpx`` follows only HTTP
-        redirects, so the crawler must follow this one itself.
+        redirects, so the crawler must follow this one itself. A page is a stub
+        only if the refresh is (nearly) immediate and the body has almost no
+        text: a delayed refresh or a page with content is indexed as usual.
         """
         try:
             soup = BeautifulSoup(html, "html.parser")
@@ -150,14 +156,25 @@ class ContentParser:
         for meta in soup.find_all("meta"):
             if str(meta.get("http-equiv", "")).strip().lower() != "refresh":
                 continue
-            match = _REFRESH_URL.search(str(meta.get("content", "")))
-            if not match:
+            match = _REFRESH.search(str(meta.get("content", "")))
+            if not match or float(match.group(1)) > _REFRESH_MAX_DELAY_S:
                 continue
-            target = urljoin(base_url, match.group(1).strip().strip("'\""))
+            if len(self._body_text(soup)) > _STUB_MAX_BODY_CHARS:
+                return None
+            target = urljoin(base_url, match.group(2).strip().strip("'\""))
             parsed = urlparse(target)
             if parsed.scheme in ("http", "https"):
                 return str(parsed._replace(fragment="").geturl())
         return None
+
+    @staticmethod
+    def _body_text(soup: BeautifulSoup) -> str:
+        body = soup.body
+        if body is None:
+            return ""
+        for tag in body(list(_NON_CONTENT_TAGS)):
+            tag.decompose()
+        return re.sub(r"[\s　]+", "", body.get_text())
 
     def page_name(self, html: bytes | str) -> str:
         """Return the page's title without the site suffix (「 | auじぶん銀行」)."""

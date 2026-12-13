@@ -188,6 +188,24 @@ async def _crawl_url(
     return chunks, html, None
 
 
+def _crawl_again(
+    urls: set[str], queue: deque[str], queued: set[str], visited: set[str]
+) -> None:
+    """Make sure each of ``urls`` is crawled (again) in this cycle.
+
+    Used for pages whose names changed: a page crawled earlier with the old
+    names is crawled once more so its chunks carry the new ones. A name changes
+    at most once per stub per crawl, so this cannot loop.
+    """
+    for url in urls:
+        if url in visited:
+            visited.discard(url)
+        elif url in queued:
+            continue
+        queue.append(url)
+        queued.add(url)
+
+
 def _follow_redirect_stub(
     stub_url: str,
     target: str,
@@ -198,21 +216,12 @@ def _follow_redirect_stub(
     queued: set[str],
     visited: set[str],
 ) -> None:
-    """Record a redirect stub's name for its target and make sure the target is crawled.
-
-    A target already crawled this cycle without the new name is crawled again,
-    so its chunks carry the name now rather than a cycle later. That happens at
-    most once per new name, so it cannot loop.
-    """
+    """Record a redirect stub's name for its target and make sure the target is crawled."""
     norm = _normalize_url(target)
     if norm == stub_url or httpx.URL(norm).host not in allowed_hosts:
-        aliases.forget(stub_url)
+        _crawl_again(aliases.forget(stub_url), queue, queued, visited)
         return
-    if aliases.record(stub_url, norm, name) and norm in visited:
-        visited.discard(norm)
-        queue.append(norm)
-        queued.add(norm)
-        return
+    _crawl_again(aliases.record(stub_url, norm, name), queue, queued, visited)
     if norm not in visited and norm not in queued:
         queue.append(norm)
         queued.add(norm)
@@ -351,8 +360,9 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                     await asyncio.sleep(random.uniform(_MIN_DELAY_SECONDS, _MAX_DELAY_SECONDS))
                     continue
                 if html:
-                    # A page that no longer redirects is not a stub any more.
-                    aliases.forget(url)
+                    # A page that no longer redirects is not a stub any more:
+                    # the page that carried its name is crawled again without it.
+                    _crawl_again(aliases.forget(url), queue, queued, visited)
 
                 # Enqueue discovered same-host links.
                 for link in parser.extract_links(html, url):

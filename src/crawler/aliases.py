@@ -13,45 +13,75 @@ with the BFS state, because a target is often crawled before its stub.
 
 from __future__ import annotations
 
-#: ``{target_url: {stub_url: stub_name}}``.
+#: ``{target_url: {stub_url: stub_name}}`` (the persisted form).
 AliasMap = dict[str, dict[str, str]]
+
+#: Redirect chains longer than this are cut (and loops end here).
+MAX_HOPS = 10
 
 
 class AliasRegistry:
-    """Mutable ``target → {stub: name}`` map with the operations the crawler needs."""
+    """Which stub redirects where, and the names each final page is known by.
+
+    Stubs can chain (A → B → C, where B is a stub too): C is known by the names
+    of both A and B. Every mutation returns the final pages whose names changed,
+    so the crawler can re-crawl them and keep their chunks in step.
+    """
 
     def __init__(self, data: AliasMap | None = None) -> None:
-        self._data: AliasMap = {t: dict(s) for t, s in (data or {}).items() if s}
+        self._fwd: dict[str, tuple[str, str]] = {
+            stub: (target, name)
+            for target, stubs in (data or {}).items()
+            for stub, name in stubs.items()
+            if stub != target
+        }
+        self._names: dict[str, list[str]] | None = None
 
-    def record(self, stub_url: str, target_url: str, name: str) -> bool:
+    def final(self, url: str) -> str:
+        """Follow ``url`` through recorded stubs to the page that holds content."""
+        seen = {url}
+        for _ in range(MAX_HOPS):
+            nxt = self._fwd.get(url)
+            if nxt is None or nxt[0] in seen:
+                return url
+            url = nxt[0]
+            seen.add(url)
+        return url
+
+    def record(self, stub_url: str, target_url: str, name: str) -> set[str]:
         """Record that ``stub_url`` (named ``name``) redirects to ``target_url``.
 
-        A stub redirects to one target: an older entry for another target is
-        dropped. Returns True when this changes the names of ``target_url``.
+        Returns the final pages whose names changed (empty if nothing changed).
         """
-        if stub_url == target_url:
-            return False
-        moved = self.forget(stub_url, keep=target_url)
-        names = self._data.setdefault(target_url, {})
-        changed = names.get(stub_url) != name
-        names[stub_url] = name
-        return changed or moved
+        if stub_url == target_url or self._fwd.get(stub_url) == (target_url, name):
+            return set()
+        before = {self.final(stub_url)} if stub_url in self._fwd else set()
+        self._fwd[stub_url] = (target_url, name)
+        self._names = None
+        return (before | {self.final(stub_url)}) - {stub_url}
 
-    def forget(self, stub_url: str, keep: str | None = None) -> bool:
-        """Drop ``stub_url`` from every target except ``keep``; True if any was dropped."""
-        dropped = False
-        for target in list(self._data):
-            if target != keep and stub_url in self._data[target]:
-                del self._data[target][stub_url]
-                dropped = True
-                if not self._data[target]:
-                    del self._data[target]
-        return dropped
+    def forget(self, stub_url: str) -> set[str]:
+        """Drop ``stub_url`` (it no longer redirects); return the final pages affected."""
+        if stub_url not in self._fwd:
+            return set()
+        before = self.final(stub_url)
+        del self._fwd[stub_url]
+        self._names = None
+        return {before} - {stub_url}
 
     def names_for(self, target_url: str) -> list[str]:
-        """Return the stub names recorded for ``target_url`` (sorted, non-empty)."""
-        return sorted({n for n in self._data.get(target_url, {}).values() if n})
+        """Return every name ``target_url`` is known by through chains (sorted)."""
+        if self._names is None:
+            names: dict[str, set[str]] = {}
+            for stub, (_, name) in self._fwd.items():
+                if name:
+                    names.setdefault(self.final(stub), set()).add(name)
+            self._names = {t: sorted(n) for t, n in names.items()}
+        return list(self._names.get(target_url, []))
 
     def to_dict(self) -> AliasMap:
-        """Return a JSON-ready copy."""
-        return {t: dict(s) for t, s in sorted(self._data.items())}
+        """Return the persisted form."""
+        out: AliasMap = {}
+        for stub, (target, name) in sorted(self._fwd.items()):
+            out.setdefault(target, {})[stub] = name
+        return out

@@ -165,13 +165,26 @@ def test_target_crawled_before_the_new_name_is_crawled_again_once() -> None:
     assert list(q2) == []  # same name again: no second re-crawl
 
 
+def test_stub_that_stops_redirecting_sends_its_old_target_back_to_the_queue() -> None:
+    from src.crawler.aliases import AliasRegistry
+    from src.crawler.handler import _crawl_again
+
+    site = "https://www.jibunbank.co.jp"
+    reg = AliasRegistry({f"{site}/t/": {f"{site}/s/": "旧名"}})
+    q: deque[str] = deque()
+    visited = {f"{site}/t/"}
+    _crawl_again(reg.forget(f"{site}/s/"), q, set(), visited)
+    assert list(q) == [f"{site}/t/"] and not visited
+
+
 def test_redirect_to_another_host_is_not_followed() -> None:
     from src.crawler.aliases import AliasRegistry
 
     site = "https://www.jibunbank.co.jp"
     reg = AliasRegistry({f"{site}/t/": {f"{site}/s/": "旧"}})
     q = _follow("https://www.jibunbank.co.jp/s/", "https://other.example/x/", reg, set())
-    assert list(q) == [] and reg.to_dict() == {}
+    # Not followed; the page that carried the name is crawled again without it.
+    assert list(q) == [f"{site}/t/"] and reg.to_dict() == {}
 
 
 async def test_crawl_url_returns_the_target_of_a_stub_and_stores_nothing() -> None:
