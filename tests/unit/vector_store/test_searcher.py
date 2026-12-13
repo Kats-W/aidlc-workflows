@@ -246,11 +246,13 @@ async def test_search_reweights_authoritative_above_column() -> None:
     assert hits[0].chunk_id == "auth"  # reweighted above the higher-cosine column
 
 
-def test_source_weight_treats_programs_and_landing_pages_as_time_bound() -> None:
-    campaign = source_weight("https://www.jibunbank.co.jp/campaign/2026/x/")
-    assert source_weight("https://www.jibunbank.co.jp/program/set_deposit/") == campaign
-    assert source_weight("https://www.jibunbank.co.jp/pc/landing/fuyubo/") == campaign
-    assert source_weight("https://www.jibunbank.co.jp/fair/20161201_winter_bonus/") == campaign
+def test_source_weight_keeps_standing_programs_and_landing_pages_neutral() -> None:
+    # Standing programs often state no period; a campaign-level penalty pushed
+    # them out of the answer sources. Ended ones are dropped by their period.
+    assert source_weight("https://www.jibunbank.co.jp/program/ginpay/") == 1.0
+    assert source_weight("https://www.jibunbank.co.jp/landing/kinri_up_tokuten/") == 1.0
+    assert source_weight("https://www.jibunbank.co.jp/fair/20161201_winter_bonus/") == 1.0
+    assert source_weight("https://www.jibunbank.co.jp/campaign/2026/x/") < 1.0
 
 
 _TODAY = date(2026, 12, 13)
@@ -299,7 +301,8 @@ async def test_search_drops_time_bound_pages_whose_period_ended() -> None:
     s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
     hits = await s.search([1.0, 0.0, 0.0], top_k=5, today=_TODAY)
     # "rate" ranks first: product pages outweigh time-bound ones.
-    assert [h.chunk_id for h in hits] == ["rate", "running", "undated"]
+    # /landing/ is not down-weighted, so the undated page ranks by cosine.
+    assert [h.chunk_id for h in hits] == ["rate", "undated", "running"]
 
 
 async def test_search_reaches_past_many_expired_candidates() -> None:

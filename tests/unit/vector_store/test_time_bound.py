@@ -78,3 +78,35 @@ def test_other_tax_wording_does_not_hide_a_deadline() -> None:
     assert period_end_dates("申込期限は2025年3月31日まで。税引後の金利です。") == [
         date(2025, 3, 31)
     ]
+
+
+def test_period_pointing_to_another_page_is_not_this_pages_period() -> None:
+    # /program/20250301_debut/: the old period sends earlier customers elsewhere.
+    text = (
+        "本ページは2026年9月1日以降に当社の口座を開設されたお客さまが対象となります。"
+        "2026年3月1日～2026年8月31日までに口座開設されたお客さまはこちらをご確認ください。"
+    )
+    assert period_end_dates(text) == []
+    assert not has_expired(text, TODAY)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Campaigns state their own period as who qualifies: it still counts.
+        "このキャンペーンは、2012年10月1日〜2013年1月31日までに口座を開設したお客さまが対象となります",
+        "キャンペーン期間 2016年8月1日（月）～2016年10月31日（月） 新規で口座を開設されたお客さま",
+        "2025年6月1日（日）～2026年6月14日（日）に口座振替による引落としがないこと",
+    ],
+)
+def test_customer_wording_without_a_cross_reference_still_counts(text: str) -> None:
+    assert period_end_dates(text)
+    assert has_expired(text, TODAY)
+
+
+def test_cross_reference_must_follow_the_period_in_the_same_sentence() -> None:
+    text = (
+        "キャンペーン期間：2026年8月3日～2026年9月30日\n"
+        "以前に口座を開設されたお客さまはこちら"
+    )
+    assert period_end_dates(text) == [date(2026, 9, 30)]

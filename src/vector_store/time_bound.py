@@ -71,6 +71,22 @@ def _in_tax_note(text: str, match: re.Match[str], end: date) -> bool:
     return bool(_TAX_NOTE.search(window))
 
 
+#: A period that hands readers off to another page is not this page's period: a
+#: standing program says 「2026年3月1日～2026年8月31日までに口座開設された
+#: お客さまはこちら」, sending earlier customers to the old version. Only this
+#: cross-reference is skipped. Broader customer wording (…したお客さま が対象)
+#: is how campaigns state their own period, so it still counts.
+_CROSS_REFERENCE = re.compile(r"^[^。\n]{0,30}?(?:お客さま|方)は(?:こちら|以下)")
+_CROSS_REFERENCE_WINDOW = 40
+
+
+def _is_cross_reference(text: str, match: re.Match[str]) -> bool:
+    # Start right after the date: the pattern's trailing whitespace may hold the
+    # line break that ends the clause.
+    start = match.start() + len(match.group(0).rstrip())
+    return bool(_CROSS_REFERENCE.search(text[start : start + _CROSS_REFERENCE_WINDOW]))
+
+
 def today_jst() -> date:
     """Return today's date in Japan Standard Time."""
     return datetime.now(_JST).date()
@@ -127,7 +143,8 @@ def period_end_dates(text: str) -> list[date]:
     ``2017年2月末まで``). A range whose end omits the year takes the start's
     year, or the next year when the end month is earlier than the start month.
     A deadline without a year is ignored, since it cannot be placed in time, and
-    so is one in a tax note (see ``_TAX_NOTE_WINDOW``).
+    so is one in a tax note (see ``_TAX_NOTE_WINDOW``) or one that points readers
+    to another page (see ``_CROSS_REFERENCE``).
     """
     ends: list[date] = []
     for m in _RANGE.finditer(text):
@@ -140,14 +157,14 @@ def period_end_dates(text: str) -> list[date]:
                 continue
             end_year = start[0] + (1 if end[1] < start[1] else 0)
         d = _safe_date(end_year, end[1], end[2])
-        if d is not None and not _in_tax_note(text, m, d):
+        if d is not None and not _in_tax_note(text, m, d) and not _is_cross_reference(text, m):
             ends.append(d)
     for m in _UNTIL.finditer(text):
         until = _parts(m, "c")
         if until is None or until[0] is None:
             continue
         d = _safe_date(until[0], until[1], until[2])
-        if d is not None and not _in_tax_note(text, m, d):
+        if d is not None and not _in_tax_note(text, m, d) and not _is_cross_reference(text, m):
             ends.append(d)
     return ends
 
