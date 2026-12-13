@@ -132,8 +132,8 @@ async def _load_state(
     return _initial_state(loaded, seeds)
 
 
-async def _fetch(client: httpx.AsyncClient, url: str) -> tuple[bytes, str]:
-    """Fetch a single URL's raw body bytes and Content-Type.
+async def _fetch(client: httpx.AsyncClient, url: str) -> tuple[bytes, str, str]:
+    """Fetch a single URL's raw body bytes, Content-Type and URL after HTTP redirects.
 
     Returns raw bytes (not ``response.text``) so the parser's BeautifulSoup can
     detect the page encoding from its ``<meta charset>``. Some legacy sections
@@ -147,7 +147,7 @@ async def _fetch(client: httpx.AsyncClient, url: str) -> tuple[bytes, str]:
         response.raise_for_status()
     except httpx.HTTPError as exc:
         raise FetchTimeoutError(f"failed to fetch {url}") from exc
-    return response.content, response.headers.get("content-type", "")
+    return response.content, response.headers.get("content-type", ""), str(response.url)
 
 
 async def _crawl_url(
@@ -167,12 +167,13 @@ async def _crawl_url(
         logger.info("robots disallowed, skipping", extra={"url": url})
         return [], b"", None
 
-    html, content_type = await _fetch(client, url)
+    html, content_type, final_url = await _fetch(client, url)
     if not any(ct in content_type.lower() for ct in _HTML_CONTENT_TYPES):
         logger.info("non-HTML content, skipping", extra={"url": url, "content_type": content_type})
         return [], b"", None
 
-    target = parser.refresh_target(html, url)
+    # Resolve against the URL after any HTTP redirect, as a browser does.
+    target = parser.refresh_target(html, final_url)
     if target is not None:
         logger.info("redirect stub, not indexed", extra={"url": url, "target": target})
         return [], html, target

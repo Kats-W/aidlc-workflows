@@ -15,15 +15,16 @@ This script does once what the fixed crawler now does on every crawl:
      host; mirror it in the ContentDiff table and the S3 chunk text.
   4. Only then delete the stub chunks the same way. A stub is deleted only
      when its chain ends at a page indexed in step 3, at another host, or in
-     a loop; if any page of the chain could not be fetched or parsed, the
-     stub is left for a later run.
+     a loop; if a page of the chain could not be fetched or parsed, or the
+     chain is longer than MAX_HOPS, the stub is left for a later run. Chunks
+     a re-indexed page no longer has are deleted too.
   5. Rebuild the vector cache from the VectorStore table, so a cache patch
      the embedder could not apply (it only logs that) does not linger.
 
-Rerunning after a failure is safe: re-indexing is idempotent, and the stub
-ids to delete are kept in the --plan file, so ids already deleted from the
-VectorStore (and no longer found by the scan) are still deleted from the
-ContentDiff table and S3 on the rerun. Do not run this while the crawler
+Rerunning after a failure is safe: re-indexing is idempotent, and once every
+target is indexed the ids to delete are written to the --plan file, so ids
+already deleted from the VectorStore (and no longer found by the scan) are
+still deleted from the ContentDiff table and S3 on the rerun. Do not run this while the crawler
 runs: both change the index.
 
 Dry-run by default; pass --apply with --plan=PATH to write.
@@ -95,7 +96,8 @@ def _scan() -> dict[str, list[tuple[str, int]]]:
     return pages
 
 
-async def _get(client: httpx.AsyncClient, url: str) -> bytes | None:
+async def _get(client: httpx.AsyncClient, url: str) -> tuple[bytes, str] | None:
+    """Return the page and its URL after HTTP redirects, or None if not HTML."""
     await asyncio.sleep(random.uniform(1.0, 2.0))  # polite, like the crawler
     try:
         resp = await client.get(url)
@@ -104,7 +106,9 @@ async def _get(client: httpx.AsyncClient, url: str) -> bytes | None:
         print(f"  fetch failed {url}: {exc}")
         return None
     ctype = resp.headers.get("content-type", "").lower()
-    return resp.content if any(ct in ctype for ct in _HTML_CONTENT_TYPES) else None
+    if not any(ct in ctype for ct in _HTML_CONTENT_TYPES):
+        return None
+    return resp.content, str(resp.url)
 
 
 def _variants(url: str) -> list[str]:
@@ -123,17 +127,17 @@ async def _collect(
     print(f"candidate stubs (one short chunk): {len(candidates)}")
     stub_ids: set[str] = set()
     notes: list[str] = []
-    html_of: dict[str, bytes] = {}
+    html_of: dict[str, tuple[bytes, str]] = {}
     async with httpx.AsyncClient(
         timeout=30, follow_redirects=True, headers={"User-Agent": USER_AGENT}
     ) as client:
 
-        async def fetch(url: str) -> bytes | None:
+        async def fetch(url: str) -> tuple[bytes, str] | None:
             if url not in html_of:
-                html = await _get(client, url)
-                if html is None:
+                got = await _get(client, url)
+                if got is None:
                     return None
-                html_of[url] = html
+                html_of[url] = got
             return html_of[url]
 
         # Follow each stub through any chain to the page that holds content.
@@ -144,12 +148,20 @@ async def _collect(
             ids: set[str] = set()
             final: str | None = None
             resolved = False
+            seen: set[str] = set()
             for _ in range(MAX_HOPS):
-                html = await fetch(url)
-                if html is None:
+                if url in seen:
+                    notes.append(f"redirect loop, stub only deleted: {start}")
+                    resolved = True
+                    break
+                seen.add(url)
+                got = await fetch(url)
+                if got is None:
                     notes.append(f"not fetched, stub left as is: {start} (at {url})")
                     break
-                target = parser.refresh_target(html, url)
+                html, base = got
+                # Resolve against the URL after any HTTP redirect, as a browser does.
+                target = parser.refresh_target(html, base)
                 if target is None:
                     if url != _normalize_url(start):
                         final, resolved = url, True
@@ -163,8 +175,7 @@ async def _collect(
                     break
                 url = norm
             else:
-                notes.append(f"redirect loop or long chain, stub only deleted: {start}")
-                resolved = True
+                notes.append(f"redirect chain too long, stub left as is: {start}")
             if resolved and ids:
                 chains.append((final, ids))
 
@@ -174,7 +185,7 @@ async def _collect(
     unparsable: set[str] = set()
     for final in sorted({f for f, _ in chains if f is not None}):
         try:
-            target_chunks[final] = parser.parse(html_of[final], final)
+            target_chunks[final] = parser.parse(html_of[final][0], final)
         except ParseError:
             unparsable.add(final)
             notes.append(f"final page has no text, its stubs left as is: {final}")
@@ -194,13 +205,38 @@ def _payload_item(chunk: ContentChunk) -> dict[str, object]:
     }
 
 
+def _write_plan(path: str, stub_ids: list[str]) -> None:
+    """Replace the plan file atomically: it may be the only record of some ids."""
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"stub_ids": stub_ids}, f)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
 def _apply(
     stub_ids: list[str],
     target_chunks: dict[str, list[ContentChunk]],
+    pages: dict[str, list[tuple[str, int]]],
+    plan: str,
 ) -> None:
     """Index the targets, delete the stubs, then rebuild the vector cache (see the module doc)."""
     upserts = [c for chunks in target_chunks.values() for c in chunks]
-    deletes = list(stub_ids)
+    new_ids = {c.chunk_id for c in upserts}
+    # Chunks a re-indexed page no longer has (it got shorter, or an http:// copy).
+    stale = {
+        cid
+        for url in target_chunks
+        for key in _variants(url)
+        for cid, _ in pages.get(key, [])
+        if cid not in new_ids
+    }
+    earlier: list[str] = []
+    if os.path.exists(plan):
+        with open(plan, encoding="utf-8") as f:
+            earlier = json.load(f)["stub_ids"]
+        print(f"plan {plan}: {len(earlier)} ids from an earlier run")
 
     s3 = boto3.client("s3")
 
@@ -243,6 +279,11 @@ def _apply(
                 )
         asyncio.run(put_texts(batch))
 
+    # Written only now, after every target is indexed: the ids in the plan are
+    # safe to delete on any later run, even if their targets fail to fetch then.
+    deletes = sorted(set(stub_ids) | stale | set(earlier))
+    _write_plan(plan, deletes)
+
     if deletes:
         embed({"upsert": [], "delete": deletes}, "deletes")
         with diff.batch_writer(overwrite_by_pkeys=["chunkId"]) as writer:
@@ -252,7 +293,7 @@ def _apply(
     print(f"applied: upserted {len(upserts)}, deleted {len(deletes)}")
 
     async def rebuild() -> int:
-        items = await VectorStore(table_name=VECTOR_STORE).scan_all()
+        items = await VectorStore(table_name=VECTOR_STORE).scan_all(consistent=True)
         matrix, meta = build_matrix_and_meta(items)
         await VectorCacheS3Store(bucket=CONTENT_BUCKET, client=s3).write(matrix, meta)
         return len(meta)
@@ -288,16 +329,8 @@ def main() -> None:
         return
     plan = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--plan=")), None)
     if not plan:
-        sys.exit("--apply needs --plan=PATH: it keeps the stub ids so a rerun can finish them")
-    # Ids from an earlier, interrupted run may be gone from the scan already.
-    if os.path.exists(plan):
-        with open(plan, encoding="utf-8") as f:
-            earlier = json.load(f)["stub_ids"]
-        print(f"plan {plan}: {len(earlier)} stub ids from an earlier run")
-        stub_ids = sorted(set(stub_ids) | set(earlier))
-    with open(plan, "w", encoding="utf-8") as f:
-        json.dump({"stub_ids": stub_ids}, f)
-    _apply(stub_ids, target_chunks)
+        sys.exit("--apply needs --plan=PATH: it keeps the ids to delete so a rerun can finish them")
+    _apply(stub_ids, target_chunks, pages, plan)
 
 
 if __name__ == "__main__":
