@@ -155,7 +155,7 @@ def test_refresh_target_resolves_a_relative_url() -> None:
     "meta",
     [
         '<meta http-equiv="Refresh" content="0;URL=\'https://x/a/#top\'">',
-        '<meta HTTP-EQUIV="refresh" content="3; url = https://x/a/">',
+        '<meta HTTP-EQUIV="refresh" content="1; url = https://x/a/">',
         '<meta http-equiv="refresh" content="0,url=https://x/a/">',
     ],
 )
@@ -172,6 +172,9 @@ def test_refresh_target_variants(meta: str) -> None:
         '<html><head><meta http-equiv="refresh" content="300"></head></html>',  # reload only
         # A timed refresh is a notice, not a redirect.
         '<html><head><meta http-equiv="refresh" content="300; url=/later/"></head></html>',
+        # A short notice before a redirect is page content, not a stub.
+        '<html><head><meta http-equiv="refresh" content="3; url=/next/"></head>'
+        "<body>手続きが完了しました。3秒後に移動します。</body></html>",
         '<html><head><meta http-equiv="refresh" content="0; noturl=/x/"></head></html>',
         # A page with content stays a page even if it refreshes.
         '<html><head><meta http-equiv="refresh" content="0; url=/x/"></head><body>'

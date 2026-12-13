@@ -11,27 +11,34 @@ This script does once what the fixed crawler now does on every crawl:
   1. Find candidate stubs: pages stored as a single short chunk.
   2. Fetch each one; a page with an immediate meta refresh and no body is a
      stub. Follow chains to the page that holds content.
-  3. Through the embedder Lambda, index each such page on an allowed host that
-     is not stored yet, and delete the stub chunks (this also patches the
-     vector cache); mirror the same changes in the ContentDiff table and the
-     S3 chunk text.
+  3. Through the embedder Lambda, (re-)index each such page on an allowed
+     host; mirror it in the ContentDiff table and the S3 chunk text.
+  4. Only then delete the stub chunks the same way. A stub is deleted only
+     when its chain ends at a page indexed in step 3, at another host, or in
+     a loop; if any page of the chain could not be fetched or parsed, the
+     stub is left for a later run.
+  5. Rebuild the vector cache from the VectorStore table, so a cache patch
+     the embedder could not apply (it only logs that) does not linger.
 
-The embedder is invoked synchronously, one batch at a time, so concurrent
-patches cannot overwrite each other's vector-cache update. Do not run this
-while the crawler runs: both patch the vector cache.
+Rerunning after a failure is safe: re-indexing is idempotent, and the stub
+ids to delete are kept in the --plan file, so ids already deleted from the
+VectorStore (and no longer found by the scan) are still deleted from the
+ContentDiff table and S3 on the rerun. Do not run this while the crawler
+runs: both change the index.
 
-Dry-run by default; pass --apply to write.
+Dry-run by default; pass --apply with --plan=PATH to write.
 
     export AWS_REGION=ap-northeast-1
     uv run python scripts/backfill_redirect_stubs.py            # report only
     uv run python scripts/backfill_redirect_stubs.py --dump=out.json  # and save findings
-    uv run python scripts/backfill_redirect_stubs.py --apply
+    uv run python scripts/backfill_redirect_stubs.py --apply --plan=plan.json
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import os
 import random
 import sys
 from collections import defaultdict
@@ -46,6 +53,8 @@ from src.crawler.handler import _HTML_CONTENT_TYPES, _normalize_url
 from src.crawler.parser import ContentChunk, ContentParser
 from src.crawler.robots import USER_AGENT
 from src.crawler.s3_store import S3ContentStore
+from src.vector_store.store import VectorStore
+from src.vector_store.vector_cache_store import VectorCacheS3Store, build_matrix_and_meta
 
 PREFIX = "au-jibun-bank-dev"
 VECTOR_STORE = f"{PREFIX}-vector-store"
@@ -128,37 +137,49 @@ async def _collect(
             return html_of[url]
 
         # Follow each stub through any chain to the page that holds content.
-        finals: set[str] = set()
+        # chains: final page (or None if the chain needs no indexing) -> stub ids.
+        chains: list[tuple[str | None, set[str]]] = []
         for start in candidates:
             url = _normalize_url(start)
+            ids: set[str] = set()
+            final: str | None = None
+            resolved = False
             for _ in range(MAX_HOPS):
                 html = await fetch(url)
                 if html is None:
-                    notes.append(f"not fetched, left as is: {url}")
+                    notes.append(f"not fetched, stub left as is: {start} (at {url})")
                     break
                 target = parser.refresh_target(html, url)
                 if target is None:
                     if url != _normalize_url(start):
-                        finals.add(url)
+                        final, resolved = url, True
                     break
-                norm = _normalize_url(target)
                 for key in _variants(url):
-                    stub_ids.update(cid for cid, _ in pages.get(key, []))
+                    ids.update(cid for cid, _ in pages.get(key, []))
+                norm = _normalize_url(target)
                 if httpx.URL(norm).host not in ALLOWED_HOSTS:
                     notes.append(f"other host, stub only deleted: {url} -> {norm}")
+                    resolved = True
                     break
                 url = norm
             else:
-                notes.append(f"redirect chain too long, stub only deleted: {start}")
-        print(f"redirect stub chunks: {len(stub_ids)}; final pages: {len(finals)}")
+                notes.append(f"redirect loop or long chain, stub only deleted: {start}")
+                resolved = True
+            if resolved and ids:
+                chains.append((final, ids))
 
-    # A page already stored is kept current by the routine crawl.
+    # Index every final page (idempotent, so a partly indexed one is completed);
+    # delete a chain's stubs only if its final page is indexed.
     target_chunks: dict[str, list[ContentChunk]] = {}
-    for final in sorted(f for f in finals if not any(v in pages for v in _variants(f))):
+    unparsable: set[str] = set()
+    for final in sorted({f for f, _ in chains if f is not None}):
         try:
             target_chunks[final] = parser.parse(html_of[final], final)
         except ParseError:
-            notes.append(f"final page has no text, stubs only deleted: {final}")
+            unparsable.add(final)
+            notes.append(f"final page has no text, its stubs left as is: {final}")
+    stub_ids = {cid for final, ids in chains if final not in unparsable for cid in ids}
+    print(f"redirect stub chunks to delete: {len(stub_ids)}; pages to index: {len(target_chunks)}")
     return sorted(stub_ids), target_chunks, notes
 
 
@@ -177,12 +198,7 @@ def _apply(
     stub_ids: list[str],
     target_chunks: dict[str, list[ContentChunk]],
 ) -> None:
-    """Write in an order a rerun can recover from.
-
-    Each upsert batch with its ContentDiff and S3 writes first, the deletions
-    last: if anything fails midway, the stubs are still stored, so a rerun
-    finds them again and redoes the (idempotent) upserts.
-    """
+    """Index the targets, delete the stubs, then rebuild the vector cache (see the module doc)."""
     upserts = [c for chunks in target_chunks.values() for c in chunks]
     deletes = list(stub_ids)
 
@@ -235,6 +251,14 @@ def _apply(
         asyncio.run(delete_texts(deletes))
     print(f"applied: upserted {len(upserts)}, deleted {len(deletes)}")
 
+    async def rebuild() -> int:
+        items = await VectorStore(table_name=VECTOR_STORE).scan_all()
+        matrix, meta = build_matrix_and_meta(items)
+        await VectorCacheS3Store(bucket=CONTENT_BUCKET, client=s3).write(matrix, meta)
+        return len(meta)
+
+    print(f"vector cache rebuilt: {asyncio.run(rebuild())} chunks")
+
 
 def main() -> None:
     apply = "--apply" in sys.argv
@@ -260,8 +284,19 @@ def main() -> None:
                 ensure_ascii=False,
             )
     if not apply:
-        print("dry run: pass --apply to write")
+        print("dry run: pass --apply --plan=PATH to write")
         return
+    plan = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("--plan=")), None)
+    if not plan:
+        sys.exit("--apply needs --plan=PATH: it keeps the stub ids so a rerun can finish them")
+    # Ids from an earlier, interrupted run may be gone from the scan already.
+    if os.path.exists(plan):
+        with open(plan, encoding="utf-8") as f:
+            earlier = json.load(f)["stub_ids"]
+        print(f"plan {plan}: {len(earlier)} stub ids from an earlier run")
+        stub_ids = sorted(set(stub_ids) | set(earlier))
+    with open(plan, "w", encoding="utf-8") as f:
+        json.dump({"stub_ids": stub_ids}, f)
     _apply(stub_ids, target_chunks)
 
 

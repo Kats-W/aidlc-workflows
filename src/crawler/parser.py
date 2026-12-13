@@ -28,8 +28,8 @@ DEFAULT_OVERLAP_CHARS: int = 200
 _NON_CONTENT_TAGS: tuple[str, ...] = ("script", "style", "noscript", "nav", "footer", "header")
 #: The URL in a meta refresh ``content`` such as ``0; url=/landing/x/``.
 _REFRESH = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*[;,]\s*url\s*=\s*(\S+)", re.IGNORECASE)
-#: A refresh slower than this is a timed reload or notice, not a redirect.
-_REFRESH_MAX_DELAY_S = 5.0
+#: A refresh slower than this may show a short notice first, so it is not a stub.
+_REFRESH_MAX_DELAY_S = 1.0
 #: A page with more body text than this is a real page even if it refreshes.
 _STUB_MAX_BODY_CHARS = 200
 
