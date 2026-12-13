@@ -110,6 +110,7 @@ def test_customer_wording_without_a_cross_reference_still_counts(text: str) -> N
         "までに口座開設されたお客さまはこちらをご確認ください。",
         "までに口座開設されたお客さまは こちら",  # a link split off by the crawler
         "までに口座開設されたお客さまは、こちらをご確認ください。",
+        "までに口座開設されたお客さまはこちらのページをご確認ください。",
         "に新規でauじぶん銀行の口座を開設された方は以下をご確認ください。",
         # A long qualifier (about 50 characters) before the hand-off.
         "までに今回auじぶん銀行アプリまたはインターネットバンキングから円普通預金口座を"
@@ -136,6 +137,10 @@ def test_cross_reference_wordings(tail: str) -> None:
         "2025年10月1日～2025年12月31日までに口座を開設された方はこちらからエントリーしてください",
         # The qualifier is on the next line: not attached to this period.
         "2025年10月1日～2025年12月31日\nにお申込みいただいた方はこちらをご確認ください",
+        "2025年10月1日～2025年12月31日までに口座を開設された方は"
+        "こちらをご確認のうえエントリーしてください",
+        "2025年10月1日～2025年12月31日まで\rにお申込みいただいた方はこちらをご確認ください",
+        "2025年10月1日～2025年12月31日まで\u2028にお申込みいただいた方はこちらをご確認ください",
     ],
 )
 def test_link_label_after_a_campaign_period_does_not_hide_it(text: str) -> None:
