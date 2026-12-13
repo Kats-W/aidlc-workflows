@@ -178,7 +178,7 @@ async def test_batch_get_texts_gives_up_on_keys_never_processed(
 
     monkeypatch.setattr(store_mod, "BATCH_GET_RETRY_BASE_S", 0.0)
     store = VectorStore(table=vector_table)
-    store._client.batch_get_item = lambda **kw: {  # type: ignore[method-assign]
+    store._client.batch_get_item = lambda **kw: {  # type: ignore[method-assign,assignment]
         "Responses": {},
         "UnprocessedKeys": kw["RequestItems"],
     }
