@@ -81,7 +81,7 @@ def _in_tax_note(text: str, match: re.Match[str], end: date) -> bool:
 #: must be the link itself, not 「こちらの特典」.
 _CROSS_REFERENCE = re.compile(
     r"^\s*(?:まで)?に[^。！？!?\n]{0,60}?(?:され|し|いただい)た\s*(?:お客さま|方)\s*は\s*"
-    r"(?:こちら|以下)(?!の)"
+    r"(?:こちら|以下)(?![ \t\u3000]*の)"
 )
 _CROSS_REFERENCE_WINDOW = 100
 

@@ -258,9 +258,10 @@ def test_source_weight_ranks_programs_between_campaigns_and_neutral_pages() -> N
         assert campaign < source_weight(url) < 1.0
 
 
-async def test_canonical_page_outranks_a_slightly_closer_undated_landing_page() -> None:
+@pytest.mark.parametrize("path", ["/landing/stale_lp/", "/program/stale/", "/fair/stale/"])
+async def test_canonical_page_outranks_a_slightly_closer_undated_offer_page(path: str) -> None:
     items = [
-        {"chunkId": "lp", "sourceUrl": "https://www.jibunbank.co.jp/landing/old_lp/",
+        {"chunkId": "lp", "sourceUrl": "https://www.jibunbank.co.jp" + path,
          "text": "lp", "embedding": [0.99, 0.141]},
         {"chunkId": "prod", "sourceUrl": "https://www.jibunbank.co.jp/products/yen_deposit/",
          "text": "prod", "embedding": [0.85, 0.527]},

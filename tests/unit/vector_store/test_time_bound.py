@@ -128,6 +128,9 @@ def test_cross_reference_wordings(tail: str) -> None:
         # 「こちら」「以下」 that is not a link: the campaign's own period.
         "2025年10月1日～2025年12月31日までにお申込みいただいた方はこちらの特典の対象となります",
         "2025年10月1日～2025年12月31日までにお申込みいただいた方は以下の特典の対象となります",
+        # The same with a space left by a split <span>.
+        "2025年10月1日～2025年12月31日までにお申込みいただいた方はこちら の特典の対象となります",
+        "2025年10月1日～2025年12月31日までにお申込みいただいた方は以下\u3000の特典の対象となります",
     ],
 )
 def test_link_label_after_a_campaign_period_does_not_hide_it(text: str) -> None:
