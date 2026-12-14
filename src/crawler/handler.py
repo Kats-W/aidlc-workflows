@@ -27,7 +27,10 @@ previously-crawled pages are re-crawled to detect content changes.
 The first invocation of a run (one without ``chainsLeft``) also reads the
 sitemap of each host and puts its URLs at the front of the queue, even if
 they were already visited this cycle, so the site's main pages and new pages
-are read every week.
+are read every week. It also finds chunks that ContentDiff records but the
+VectorStore lacks (an Embedder run once failed to store them), marks them
+in ContentDiff so they count as changed, and reads their pages first, so they
+are sent again.
 """
 
 from __future__ import annotations
@@ -45,9 +48,15 @@ import boto3
 import httpx
 from aws_lambda_powertools import Logger
 
-from src.common.errors import CrawlerError, FetchTimeoutError, ParseError, S3AccessError
+from src.common.errors import (
+    CrawlerError,
+    FetchTimeoutError,
+    ParseError,
+    S3AccessError,
+)
 from src.crawler.differ import DifferEngine, DiffResult
 from src.crawler.parser import ContentChunk, ContentParser
+from src.crawler.reconcile import find_unindexed, forget, mark_unindexed
 from src.crawler.robots import USER_AGENT, RobotsTxtGuard
 from src.crawler.s3_store import S3ContentStore
 from src.crawler.sitemap import fetch_sitemap_urls
@@ -219,6 +228,42 @@ def _host_of(url: str) -> str | None:
         return None
 
 
+async def _unindexed_page_urls(diff_table: Any, allowed_hosts: set[str]) -> list[str]:
+    """Mark ContentDiff chunks the VectorStore lacks to be sent again; return their pages.
+
+    A row whose URL a crawl can produce (normalized, on an allowed host) is
+    marked, not deleted, so the crawl still sends the delete if the page no
+    longer yields that chunk. Any other row is deleted: no crawl can produce
+    its chunk id again, and the chunk is not indexed anyway. Never raises: a
+    failure only skips this step for this run.
+    """
+    try:
+        vector_table = boto3.resource("dynamodb").Table(os.environ["VECTOR_STORE_TABLE_NAME"])
+        missing = await find_unindexed(diff_table, vector_table)
+        if not missing:
+            return []
+        resend = {
+            cid: url
+            for cid, url in missing.items()
+            if _host_of(url) in allowed_hosts and _normalize_url(url) == url
+        }
+        unreachable = sorted(missing.keys() - resend.keys())
+        await mark_unindexed(diff_table, resend)
+    except Exception:
+        logger.exception("reconcile failed; skipped this run")
+        return []
+    try:
+        await forget(diff_table, unreachable)
+    except Exception:
+        logger.exception("reconcile: failed to delete unreachable rows; retried next run")
+    urls = sorted(set(resend.values()))
+    logger.warning(
+        "reconcile: unindexed chunks marked to be sent again; their pages are read first",
+        extra={"resend_chunks": len(resend), "pages": len(urls), "forgotten": len(unreachable)},
+    )
+    return urls
+
+
 async def _fetch(client: httpx.AsyncClient, url: str) -> tuple[bytes, str, str]:
     """Fetch a single URL's raw body bytes, Content-Type and URL after HTTP redirects.
 
@@ -327,7 +372,8 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     parser = ContentParser()
     store = S3ContentStore(bucket=bucket)
     state_store = CrawlStateStore(bucket=bucket)
-    differ = DifferEngine(boto3.resource("dynamodb").Table(diff_table_name))
+    diff_table = boto3.resource("dynamodb").Table(diff_table_name)
+    differ = DifferEngine(diff_table)
 
     allowed_hosts: set[str] = {httpx.URL(u).host for u in seeds}
     queue, visited = await _load_state(state_store, seeds)
@@ -344,8 +390,9 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         follow_redirects=True,
     ) as client:
         if "chainsLeft" not in event:
+            unindexed_urls = await _unindexed_page_urls(diff_table, allowed_hosts)
             sitemap_urls = await _sitemap_page_urls(client, seeds, allowed_hosts, guards, errors)
-            queue, visited = _prioritize(queue, visited, sitemap_urls)
+            queue, visited = _prioritize(queue, visited, unindexed_urls + sitemap_urls)
             queued = set(queue)
 
         while queue:

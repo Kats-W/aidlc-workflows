@@ -161,6 +161,16 @@ export class KnowledgePipelineStack extends cdk.Stack {
         resources: [contentDiffArn, `${contentDiffArn}/index/*`],
       }),
     );
+    // Read-only: each run compares ContentDiff with the VectorStore to find
+    // chunks an Embedder run failed to store (src/crawler/reconcile.py).
+    crawlerRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'VectorStoreScanForReconcile',
+        effect: iam.Effect.ALLOW,
+        actions: ['dynamodb:Scan'],
+        resources: [vectorStoreArn],
+      }),
+    );
     crawlerRole.addToPolicy(
       new iam.PolicyStatement({
         sid: 'CrawlBucketWrite',
