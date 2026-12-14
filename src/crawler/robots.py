@@ -93,3 +93,9 @@ class RobotsTxtGuard:
         if not self._loaded:
             return False
         return self._parser.can_fetch(self._robots_agent, url)
+
+    def sitemaps(self) -> list[str]:
+        """Return the ``Sitemap:`` URLs listed in robots.txt (empty if none or not loaded)."""
+        if not self._loaded:
+            return []
+        return list(self._parser.site_maps() or [])

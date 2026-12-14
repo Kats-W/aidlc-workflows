@@ -486,6 +486,6 @@
         ネットバンキング不可の顧客を有人チャネルへ転送=chatのエスカレーション導線(Q9後半)
       - 残: 住宅ローン金利の実数値がコーパスに乏しい(JS/PDF描画の可能性)＝カバレッジ対応、
         /pc/ と canonical の重複ページ dedup（crawler _normalize_url で /pc/ 除去＋既存 dedup）、
-        クローラー auto-continue の一時コード削除（feat/crawler-auto-continue の TEMPORARY ブロック＋IAM）
+        クローラー auto-continue は一時コードから正式化（週次実行で一巡を完走＋sitemap 優先。feat/crawler-weekly-full-cycle）
       - 運用: dev は概ね最新デプロイ済み。キャッシュ=11,522。デモキー取得は
         `aws secretsmanager get-secret-value --secret-id au-jibun-bank-dev-chat-demo-key`

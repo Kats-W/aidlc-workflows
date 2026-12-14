@@ -129,6 +129,10 @@ export class KnowledgePipelineStack extends cdk.Stack {
       layers: [pythonDepsLayer],
       timeout: cdk.Duration.minutes(15),
       memorySize: 1024,
+      // One crawler at a time: every invocation reads and rewrites the same BFS
+      // state object, so a manual run overlapping the weekly self-invoking chain
+      // would lose pages. Async invokes that find it busy wait in Lambda's queue.
+      reservedConcurrentExecutions: 1,
       role: crawlerRole,
       environment: {
         ...commonEnv,
@@ -184,10 +188,10 @@ export class KnowledgePipelineStack extends cdk.Stack {
         resources: [embedder.functionArn],
       }),
     );
-    // TEMPORARY: lets the crawler re-invoke itself for the one-time auto-continue
-    // drain (event {"autoContinue": true}). The ARN is built from the known
-    // function name (not crawler.functionArn) to avoid a role<->function circular
-    // dependency. Remove with the handler block once the initial crawl completes.
+    // Lets the crawler re-invoke itself to finish the weekly crawl cycle
+    // (event {"autoContinue": true}). The ARN is built from the known function
+    // name (not crawler.functionArn) to avoid a role<->function circular
+    // dependency.
     crawlerRole.addToPolicy(
       new iam.PolicyStatement({
         sid: 'SelfInvokeAutoContinue',
@@ -267,6 +271,8 @@ export class KnowledgePipelineStack extends cdk.Stack {
       target: {
         arn: crawler.functionArn,
         roleArn: schedulerRole.roleArn,
+        // Chain invocations until the BFS cycle is done (see src/crawler/handler.py).
+        input: JSON.stringify({ autoContinue: true }),
         retryPolicy: { maximumRetryAttempts: 2 },
       },
     });
