@@ -1,0 +1,133 @@
+"""Find chunks the crawler believes are indexed but the search index lacks.
+
+The crawler sends a chunk to the Embedder only when the ContentDiff table says
+it is new or changed. If an Embedder run once failed to store a chunk, the
+ContentDiff row still records it as known, so the chunk is never sent again
+and stays missing from the VectorStore for good.
+
+:func:`find_unindexed` compares the two tables. For a missing chunk the
+caller does not delete its row (a row is what lets a later crawl send the
+delete when the page no longer yields the chunk); :func:`mark_unindexed`
+overwrites its hash with :data:`UNINDEXED`, so the next crawl of the page
+classifies the chunk as changed and sends it again. Rows that no crawl can
+produce again (e.g. an ``http://`` URL, now always crawled as https) are
+deleted with :func:`forget`: they are not in the VectorStore either.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from aws_lambda_powertools import Logger
+from botocore.exceptions import ClientError
+
+from src.common.errors import DynamoAccessError
+
+logger = Logger()
+
+#: Above this share of ContentDiff missing from the VectorStore, something is
+#: more likely wrong with the comparison (wrong table, partial scan) than with
+#: the index, so nothing is marked or deleted.
+MAX_MISSING_RATIO: float = 0.05
+#: ContentDiff hash marking a chunk to be sent again; no real SHA-256 equals it.
+UNINDEXED: str = "unindexed"
+#: Parallel scan segments per table.
+_SEGMENTS: int = 4
+
+
+def _scan(table: Any, projection: str, segment: int = 0) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    kwargs: dict[str, Any] = {
+        "ProjectionExpression": projection,
+        "Segment": segment,
+        "TotalSegments": _SEGMENTS,
+    }
+    try:
+        while True:
+            response = table.scan(**kwargs)
+            items.extend(response.get("Items", []))
+            last_key = response.get("LastEvaluatedKey")
+            if not last_key:
+                return items
+            kwargs["ExclusiveStartKey"] = last_key
+    except ClientError as exc:
+        raise DynamoAccessError("failed to scan table for reconcile") from exc
+
+
+async def find_unindexed(diff_table: Any, vector_table: Any) -> dict[str, str] | None:
+    """Return ``{chunkId: sourceUrl}`` for ContentDiff chunks absent from the VectorStore.
+
+    Returns ``None`` (and logs why) when the result looks implausible: an
+    empty VectorStore, or more than :data:`MAX_MISSING_RATIO` of ContentDiff
+    missing. Raises :class:`DynamoAccessError` if a scan fails.
+    """
+    diff_parts = [
+        asyncio.to_thread(_scan, diff_table, "chunkId, sourceUrl, contentHash", i)
+        for i in range(_SEGMENTS)
+    ]
+    vector_parts = [asyncio.to_thread(_scan, vector_table, "chunkId", i) for i in range(_SEGMENTS)]
+    parts = await asyncio.gather(*diff_parts, *vector_parts)
+    diff_items = [item for part in parts[:_SEGMENTS] for item in part]
+    vector_items = [item for part in parts[_SEGMENTS:] for item in part]
+    indexed = {item["chunkId"] for item in vector_items}
+    missing = {
+        item["chunkId"]: item.get("sourceUrl", "")
+        for item in diff_items
+        if item["chunkId"] not in indexed
+    }
+    # Rows marked by an earlier run and still missing: their page has not been
+    # read successfully since (fetch failure, robots) or the Embedder keeps failing.
+    still_marked = sum(
+        1
+        for item in diff_items
+        if item["chunkId"] in missing and item.get("contentHash") == UNINDEXED
+    )
+    stats = {
+        "content_diff": len(diff_items),
+        "vector_store": len(indexed),
+        "missing": len(missing),
+        "already_marked": still_marked,
+    }
+    if diff_items and not indexed:
+        logger.error("reconcile: VectorStore scan returned nothing — skipped", extra=stats)
+        return None
+    if diff_items and len(missing) > MAX_MISSING_RATIO * len(diff_items):
+        logger.error("reconcile: too many chunks missing — skipped", extra=stats)
+        return None
+    logger.info("reconcile: compared ContentDiff with VectorStore", extra=stats)
+    return missing
+
+
+async def mark_unindexed(diff_table: Any, rows: dict[str, str]) -> None:
+    """Overwrite the hash of these ``{chunkId: sourceUrl}`` rows with :data:`UNINDEXED`."""
+
+    def _put() -> None:
+        try:
+            with diff_table.batch_writer() as batch:
+                for chunk_id, source_url in sorted(rows.items()):
+                    batch.put_item(
+                        Item={
+                            "chunkId": chunk_id,
+                            "sourceUrl": source_url,
+                            "contentHash": UNINDEXED,
+                        }
+                    )
+        except ClientError as exc:
+            raise DynamoAccessError("failed to mark ContentDiff rows") from exc
+
+    await asyncio.to_thread(_put)
+
+
+async def forget(diff_table: Any, chunk_ids: list[str]) -> None:
+    """Delete these ContentDiff rows (ones no crawl can produce again)."""
+
+    def _delete() -> None:
+        try:
+            with diff_table.batch_writer() as batch:
+                for chunk_id in chunk_ids:
+                    batch.delete_item(Key={"chunkId": chunk_id})
+        except ClientError as exc:
+            raise DynamoAccessError("failed to delete ContentDiff rows") from exc
+
+    await asyncio.to_thread(_delete)
