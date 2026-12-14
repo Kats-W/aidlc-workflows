@@ -165,3 +165,161 @@ async def test_crawl_url_resolves_a_stub_target_against_the_url_after_http_redir
             MagicMock(), "https://www.jibunbank.co.jp/old", guard, ContentParser(), MagicMock()
         )
     assert target == "https://www.jibunbank.co.jp/dir/final.html"
+
+
+def test_prioritize_puts_sitemap_urls_first_and_reads_visited_ones_again() -> None:
+    from src.crawler.handler import _prioritize
+
+    base = "https://www.jibunbank.co.jp"
+    queue = deque([f"{base}/q1/", f"{base}/new/"])
+    visited = {f"{base}/top/", f"{base}/old/"}
+    urls = [f"http://{base[8:]}/new/#x", f"{base}/top/", f"{base}/new/"]
+    q, v = _prioritize(queue, visited, urls)
+    assert list(q) == [f"{base}/new/", f"{base}/top/", f"{base}/q1/"]
+    assert v == {f"{base}/old/"}
+
+
+def _ctx() -> MagicMock:
+    return MagicMock(function_name="au-jibun-bank-dev-crawler")
+
+
+def test_self_continue_does_nothing_without_the_flag_or_when_drained() -> None:
+    from src.crawler.handler import _maybe_self_continue
+
+    with patch("src.crawler.handler.boto3.client") as client:
+        _maybe_self_continue({}, _ctx(), 10)
+        _maybe_self_continue({"autoContinue": True}, _ctx(), 0)
+        _maybe_self_continue({"autoContinue": True, "chainsLeft": 0}, _ctx(), 10)
+    client.assert_not_called()
+
+
+def test_self_continue_reinvokes_with_one_chain_less() -> None:
+    from src.crawler.handler import _MAX_CHAINS, _maybe_self_continue
+
+    lambda_client = MagicMock()
+    with patch("src.crawler.handler.boto3.client", return_value=lambda_client):
+        _maybe_self_continue({"autoContinue": True}, _ctx(), 5)
+        _maybe_self_continue({"autoContinue": True, "chainsLeft": 3}, _ctx(), 5)
+    payloads = [json.loads(c.kwargs["Payload"]) for c in lambda_client.invoke.call_args_list]
+    assert payloads == [
+        {"autoContinue": True, "chainsLeft": _MAX_CHAINS - 1},
+        {"autoContinue": True, "chainsLeft": 2},
+    ]
+    assert lambda_client.invoke.call_args.kwargs["InvocationType"] == "Event"
+
+
+def test_self_continue_swallows_a_failed_reinvoke() -> None:
+    from src.crawler.handler import _maybe_self_continue
+
+    lambda_client = MagicMock()
+    lambda_client.invoke.side_effect = RuntimeError("throttled")
+    with patch("src.crawler.handler.boto3.client", return_value=lambda_client):
+        _maybe_self_continue({"autoContinue": True}, _ctx(), 5)
+    lambda_client.invoke.assert_called_once()
+
+
+async def _run_handler(event: dict, monkeypatch, sitemap_urls: list[str]):  # type: ignore[no-untyped-def,type-arg]
+    from unittest.mock import AsyncMock
+
+    from src.crawler import handler as h
+
+    base = "https://www.jibunbank.co.jp"
+    monkeypatch.setenv("CRAWLER_TARGET_URLS", json.dumps([f"{base}/"]))
+    monkeypatch.setenv("CRAWL_CONTENT_BUCKET", "b")
+    monkeypatch.setenv("CONTENT_DIFF_TABLE_NAME", "t")
+    state = MagicMock(
+        load=AsyncMock(return_value=(deque([f"{base}/q/"]), {f"{base}/top/"})),
+        save=AsyncMock(),
+    )
+    seen: list[str] = []
+
+    async def crawl(client, url, guard, parser, store):  # type: ignore[no-untyped-def]
+        seen.append(url)
+        return [], b"", None
+
+    differ = MagicMock(
+        diff=AsyncMock(return_value=MagicMock(is_empty=True, added=[], changed=[], deleted=[])),
+        commit=AsyncMock(),
+    )
+    guard = MagicMock(is_allowed=MagicMock(return_value=True), sitemaps=MagicMock(return_value=[]))
+    fetch_sitemaps = AsyncMock(return_value=sitemap_urls)
+    context = MagicMock(get_remaining_time_in_millis=MagicMock(return_value=900_000))
+    with (
+        patch.object(h, "CrawlStateStore", return_value=state),
+        patch.object(h, "S3ContentStore"),
+        patch.object(h, "DifferEngine", return_value=differ),
+        patch.object(h.boto3, "resource"),
+        patch.object(h, "_load_guard", AsyncMock(return_value=guard)),
+        patch.object(h, "fetch_sitemap_urls", fetch_sitemaps),
+        patch.object(h, "_crawl_url", crawl),
+        patch.object(h, "_maybe_self_continue"),
+        patch.object(h.asyncio, "sleep", AsyncMock()),
+    ):
+        await h.handler(event, context)
+    return seen, fetch_sitemaps, state
+
+
+async def test_first_invocation_of_a_run_reads_sitemap_urls_first(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    base = "https://www.jibunbank.co.jp"
+    seen, fetch_sitemaps, _ = await _run_handler(
+        {"autoContinue": True}, monkeypatch, [f"{base}/top/", f"{base}/campaign/new/"]
+    )
+    assert seen == [f"{base}/top/", f"{base}/campaign/new/", f"{base}/q/"]
+    assert fetch_sitemaps.await_args.args[1] == [f"{base}/sitemap.xml"]
+
+
+async def test_chained_invocation_does_not_read_the_sitemap(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    base = "https://www.jibunbank.co.jp"
+    seen, fetch_sitemaps, _ = await _run_handler(
+        {"autoContinue": True, "chainsLeft": 5}, monkeypatch, [f"{base}/top/"]
+    )
+    fetch_sitemaps.assert_not_awaited()
+    assert seen == [f"{base}/q/"]
+
+
+def test_self_continue_stops_on_a_malformed_chains_left() -> None:
+    from src.crawler.handler import _maybe_self_continue
+
+    with patch("src.crawler.handler.boto3.client") as client:
+        _maybe_self_continue({"autoContinue": True, "chainsLeft": "x"}, _ctx(), 5)
+    client.assert_not_called()
+
+
+async def _sitemaps_chosen(guards_by_host: dict) -> list[str]:  # type: ignore[type-arg]
+    from unittest.mock import AsyncMock
+
+    from src.crawler import handler as h
+
+    async def load(url, guards, errors):  # type: ignore[no-untyped-def]
+        return guards_by_host.get(h.httpx.URL(url).host)
+
+    fetch = AsyncMock(return_value=[])
+    with patch.object(h, "_load_guard", load), patch.object(h, "fetch_sitemap_urls", fetch):
+        await h._sitemap_page_urls(
+            MagicMock(), ["https://www.jibunbank.co.jp/"], set(guards_by_host), {}, []
+        )
+    assert fetch.await_args is not None
+    return list(fetch.await_args.args[1])
+
+
+def _guard(sitemaps: list[str], allowed: bool = True) -> MagicMock:
+    return MagicMock(
+        sitemaps=MagicMock(return_value=sitemaps), is_allowed=MagicMock(return_value=allowed)
+    )
+
+
+async def test_sitemaps_listed_in_robots_are_used() -> None:
+    www = "www.jibunbank.co.jp"
+    listed = f"https://{www}/sm/index.xml"
+    assert await _sitemaps_chosen({www: _guard([listed])}) == [listed]
+
+
+async def test_fallback_when_robots_lists_only_another_host() -> None:
+    www = "www.jibunbank.co.jp"
+    chosen = await _sitemaps_chosen({www: _guard(["https://cdn.example/sitemap.xml"])})
+    assert chosen == [f"https://{www}/sitemap.xml"]
+
+
+async def test_sitemap_skipped_when_robots_disallows_it_or_did_not_load() -> None:
+    www, help_ = "www.jibunbank.co.jp", "help.jibunbank.co.jp"
+    assert await _sitemaps_chosen({www: _guard([], allowed=False), help_: None}) == []

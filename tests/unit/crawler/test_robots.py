@@ -81,3 +81,25 @@ async def test_5xx_raises() -> None:
         pytest.raises(FetchTimeoutError),
     ):
         await guard.load("https://www.jibunbank.co.jp/")
+
+
+async def test_sitemaps_lists_the_sitemap_lines() -> None:
+    body = ROBOTS_BODY + "\nSitemap: https://www.jibunbank.co.jp/sitemap.xml\n"
+    guard = RobotsTxtGuard()
+    with patch(
+        "src.crawler.robots.httpx.AsyncClient",
+        return_value=_mock_client(httpx.Response(200, text=body)),
+    ):
+        await guard.load("https://www.jibunbank.co.jp/")
+    assert guard.sitemaps() == ["https://www.jibunbank.co.jp/sitemap.xml"]
+
+
+async def test_sitemaps_is_empty_without_sitemap_lines_or_before_load() -> None:
+    guard = RobotsTxtGuard()
+    assert guard.sitemaps() == []
+    with patch(
+        "src.crawler.robots.httpx.AsyncClient",
+        return_value=_mock_client(httpx.Response(200, text=ROBOTS_BODY)),
+    ):
+        await guard.load("https://www.jibunbank.co.jp/")
+    assert guard.sitemaps() == []

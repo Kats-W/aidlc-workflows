@@ -16,10 +16,18 @@ restricted to the same hosts as the seed URLs in ``CRAWLER_TARGET_URLS``. It:
    crawled this invocation,
 8. commits the diff and asynchronously invokes the EmbedderLambda with it.
 
-A full BFS cycle may span many invocations for a large site. When the queue
-empties (every reachable page has been visited at least once this cycle), the
-next invocation starts a new cycle from the seed URLs with an empty visited
-set, so previously-crawled pages are re-crawled to detect content changes.
+One invocation reads only a few hundred pages, so a full BFS cycle spans many
+invocations. The weekly schedule sends ``{"autoContinue": true}``: each
+invocation that leaves pages in the queue re-invokes itself, up to
+:data:`_MAX_CHAINS` times, so the cycle finishes within the week. When the
+queue empties (every reachable page has been visited once this cycle), the
+next run starts a new cycle from the seed URLs with an empty visited set, so
+previously-crawled pages are re-crawled to detect content changes.
+
+The first invocation of a run (one without ``chainsLeft``) also reads the
+sitemap of each host and puts its URLs at the front of the queue, even if
+they were already visited this cycle, so the site's main pages and new pages
+are read every week.
 """
 
 from __future__ import annotations
@@ -28,6 +36,7 @@ import asyncio
 import json
 import os
 import random
+import time
 from collections import deque
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlparse
@@ -41,6 +50,7 @@ from src.crawler.differ import DifferEngine, DiffResult
 from src.crawler.parser import ContentChunk, ContentParser
 from src.crawler.robots import USER_AGENT, RobotsTxtGuard
 from src.crawler.s3_store import S3ContentStore
+from src.crawler.sitemap import fetch_sitemap_urls
 from src.crawler.state_store import CrawlStateStore
 
 logger = Logger()
@@ -50,10 +60,12 @@ _MIN_DELAY_SECONDS: float = 1.0
 _MAX_DELAY_SECONDS: float = 3.0
 # Stop enqueueing new pages this many ms before the Lambda deadline.
 _TIMEOUT_MARGIN_MS: int = 60_000
-# --- TEMPORARY: one-time auto-continue drain (remove after initial crawl) ----
-# Safety cap on chained self-invocations (~15 min each) so the drain can never
-# loop forever. ~60 chains ≈ up to ~15h, well beyond the expected ~3-8h.
-_AUTO_CONTINUE_MAX_CHAINS: int = 60
+# Cap on chained self-invocations (~15 min each) in one run, so a chain can
+# never loop forever. One invocation reads ~360 pages; a cycle of ~8,500 URLs
+# needs ~24. 40 chains ≈ 10h, well within the week between runs.
+_MAX_CHAINS: int = 40
+# Most time the sitemap step may take before the BFS loop starts.
+_SITEMAP_BUDGET_SECONDS: float = 120.0
 # FAQ host: distinct articles are addressed via the `id` query parameter, so
 # it must be preserved. All other query parameters (tracking/session params)
 # are dropped to avoid a crawler-trap explosion of near-duplicate URLs.
@@ -130,6 +142,81 @@ async def _load_state(
         logger.exception("failed to load BFS state; starting a fresh crawl cycle")
         loaded = None
     return _initial_state(loaded, seeds)
+
+
+def _prioritize(
+    queue: deque[str], visited: set[str], urls: list[str]
+) -> tuple[deque[str], set[str]]:
+    """Put ``urls`` (normalized, in order) at the front of the queue.
+
+    They are removed from ``visited`` too, so a page already read earlier in
+    this cycle is read again: the sitemap lists the pages that matter most and
+    that change (new campaigns appear on them).
+    """
+    front: list[str] = []
+    seen: set[str] = set()
+    for url in urls:
+        norm = _normalize_url(url)
+        if norm not in seen:
+            seen.add(norm)
+            front.append(norm)
+    rest = [u for u in queue if u not in seen]
+    return deque(front + rest), visited - seen
+
+
+async def _load_guard(
+    url: str, guards: dict[str, RobotsTxtGuard], errors: list[str]
+) -> RobotsTxtGuard | None:
+    """Return the robots guard for ``url``'s host, loading it on first use."""
+    host = httpx.URL(url).host
+    guard = guards.get(host)
+    if guard is None:
+        guard = RobotsTxtGuard()
+        try:
+            await guard.load(url)
+        except FetchTimeoutError as exc:
+            errors.append(f"{url}: robots load failed: {exc.message}")
+            return None
+        guards[host] = guard
+    return guard
+
+
+async def _sitemap_page_urls(
+    client: httpx.AsyncClient,
+    seeds: list[str],
+    allowed_hosts: set[str],
+    guards: dict[str, RobotsTxtGuard],
+    errors: list[str],
+    budget_s: float = _SITEMAP_BUDGET_SECONDS,
+) -> list[str]:
+    """Read each host's sitemaps: those robots.txt lists on the host, else ``/sitemap.xml``.
+
+    Sitemaps robots.txt disallows are not read; a host whose robots.txt could
+    not be loaded is skipped (the BFS loop skips its pages too).
+    """
+    deadline = time.monotonic() + budget_s
+    sitemaps: list[str] = []
+    for host in sorted(allowed_hosts):
+        seed = next((s for s in seeds if httpx.URL(s).host == host), f"https://{host}/")
+        guard = await _load_guard(seed, guards, errors)
+        if guard is None:
+            continue
+        listed = [u for u in guard.sitemaps() if _host_of(u) == host]
+        candidates = listed or [f"https://{host}/sitemap.xml"]
+        sitemaps.extend(u for u in candidates if guard.is_allowed(u))
+
+    def robots_allow(url: str) -> bool:
+        guard = guards.get(_host_of(url) or "")
+        return guard is not None and guard.is_allowed(url)
+
+    return await fetch_sitemap_urls(client, sitemaps, allowed_hosts, deadline, robots_allow)
+
+
+def _host_of(url: str) -> str | None:
+    try:
+        return httpx.URL(url).host
+    except httpx.InvalidURL:
+        return None
 
 
 async def _fetch(client: httpx.AsyncClient, url: str) -> tuple[bytes, str, str]:
@@ -256,6 +343,11 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         headers={"User-Agent": USER_AGENT},
         follow_redirects=True,
     ) as client:
+        if "chainsLeft" not in event:
+            sitemap_urls = await _sitemap_page_urls(client, seeds, allowed_hosts, guards, errors)
+            queue, visited = _prioritize(queue, visited, sitemap_urls)
+            queued = set(queue)
+
         while queue:
             # Gracefully stop 60s before Lambda deadline so Embedder can be invoked.
             if context.get_remaining_time_in_millis() < _TIMEOUT_MARGIN_MS:
@@ -270,16 +362,9 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 continue
             visited.add(url)
 
-            host = httpx.URL(url).host
-            guard = guards.get(host)
+            guard = await _load_guard(url, guards, errors)
             if guard is None:
-                guard = RobotsTxtGuard()
-                try:
-                    await guard.load(url)
-                except FetchTimeoutError as exc:
-                    errors.append(f"{url}: robots load failed: {exc.message}")
-                    continue
-                guards[host] = guard
+                continue
 
             if not guard.is_allowed(url):
                 logger.info("robots disallowed, skipping", extra={"url": url})
@@ -348,31 +433,42 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
 
 def _maybe_self_continue(event: dict[str, Any], context: Any, remaining_queue: int) -> None:
-    """TEMPORARY: one-time auto-continue drain of the BFS frontier.
+    """Re-invoke this function to go on with the cycle while pages remain.
 
-    When invoked with ``{"autoContinue": true}`` and the queue is not yet empty,
-    asynchronously re-invokes this same function to continue crawling, bounded by
-    ``chainsLeft`` (default :data:`_AUTO_CONTINUE_MAX_CHAINS`). The weekly
-    scheduled crawl sends no flag, so it never self-continues. Remove this block
-    (and the self-invoke IAM grant) once the initial full crawl has completed.
+    Only when invoked with ``{"autoContinue": true}`` (the weekly schedule
+    sends it), bounded by ``chainsLeft`` (default :data:`_MAX_CHAINS`). A
+    failed re-invoke is logged, not raised: the state is saved, so the next
+    weekly run resumes from it, while raising would make Lambda retry the
+    whole invocation.
     """
     if not event.get("autoContinue"):
         return
     if remaining_queue <= 0:
-        logger.info("auto-continue: queue drained — initial crawl complete")
+        logger.info("auto-continue: queue drained — crawl cycle complete")
         return
-    chains_left = int(event.get("chainsLeft", _AUTO_CONTINUE_MAX_CHAINS))
+    try:
+        chains_left = int(event.get("chainsLeft", _MAX_CHAINS))
+    except (TypeError, ValueError):
+        logger.error("auto-continue: bad chainsLeft — stopping", extra={"event": event})
+        return
     if chains_left <= 0:
         logger.warning(
             "auto-continue: chain cap reached — stopping",
             extra={"remaining_queue": remaining_queue},
         )
         return
-    boto3.client("lambda").invoke(
-        FunctionName=context.function_name,
-        InvocationType="Event",
-        Payload=json.dumps({"autoContinue": True, "chainsLeft": chains_left - 1}).encode(),
-    )
+    try:
+        boto3.client("lambda").invoke(
+            FunctionName=context.function_name,
+            InvocationType="Event",
+            Payload=json.dumps({"autoContinue": True, "chainsLeft": chains_left - 1}).encode(),
+        )
+    except Exception:
+        logger.exception(
+            "auto-continue: re-invoke failed — the next weekly run resumes",
+            extra={"remaining_queue": remaining_queue},
+        )
+        return
     logger.info(
         "auto-continue: re-invoked self",
         extra={"chains_left": chains_left - 1, "remaining_queue": remaining_queue},
