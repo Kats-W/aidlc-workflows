@@ -19,7 +19,9 @@ restricted to the same hosts as the seed URLs in ``CRAWLER_TARGET_URLS``. It:
 One invocation reads only a few hundred pages, so a full BFS cycle spans many
 invocations. The weekly schedule sends ``{"autoContinue": true}``: each
 invocation that leaves pages in the queue re-invokes itself, up to
-:data:`_MAX_CHAINS` times, so the cycle finishes within the week. When the
+:data:`_MAX_CHAINS` times, so the cycle finishes within the week. (Lambda's
+recursive loop detection would stop the chain after ~16 calls; the function
+is deployed with it set to Allow, and this cap bounds the chain instead.) When the
 queue empties (every reachable page has been visited once this cycle), the
 next run starts a new cycle from the seed URLs with an empty visited set, so
 previously-crawled pages are re-crawled to detect content changes.
