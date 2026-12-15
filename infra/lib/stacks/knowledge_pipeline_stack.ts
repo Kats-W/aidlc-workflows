@@ -109,6 +109,10 @@ export class KnowledgePipelineStack extends cdk.Stack {
       // interleaving their uploads drifted the two apart (matrix/meta row
       // mismatch), so allow only one Embedder at a time.
       reservedConcurrentExecutions: 1,
+      // Batches sent late in the crawler's self-invoking chain carry the
+      // chain's X-Ray lineage, so Lambda's loop detection would drop them as
+      // well. The Embedder calls nothing, so it cannot start a loop itself.
+      recursiveLoop: lambda.RecursiveLoop.ALLOW,
       role: embedderRole,
       environment: commonEnv,
       logRetention: logs.RetentionDays.THREE_MONTHS,
@@ -133,6 +137,11 @@ export class KnowledgePipelineStack extends cdk.Stack {
       // state object, so a manual run overlapping the weekly self-invoking chain
       // would lose pages. Async invokes that find it busy wait in Lambda's queue.
       reservedConcurrentExecutions: 1,
+      // A weekly cycle takes ~30 self-invocations; Lambda's recursive loop
+      // detection stops a chain after ~16 (observed: the 17th was dropped,
+      // RecursiveInvocationsDropped=1). The chain is bounded instead by
+      // _MAX_CHAINS in src/crawler/handler.py.
+      recursiveLoop: lambda.RecursiveLoop.ALLOW,
       role: crawlerRole,
       environment: {
         ...commonEnv,
