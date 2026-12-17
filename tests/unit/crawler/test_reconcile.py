@@ -101,3 +101,26 @@ async def test_logs_rows_still_marked_from_an_earlier_run() -> None:
     with patch.object(reconcile.logger, "info") as info:
         assert len(await find_unindexed(_table([rows]), vector) or {}) == 5
     assert info.call_args.kwargs["extra"]["already_marked"] == 1
+
+
+async def test_stored_pages_maps_each_page_hash_to_its_url() -> None:
+    from src.crawler.reconcile import stored_pages
+
+    rows = [
+        {"chunkId": "h1#0", "sourceUrl": "https://a/1/"},
+        {"chunkId": "h1#1", "sourceUrl": "https://a/1/"},
+        {"chunkId": "h2#0", "sourceUrl": "https://a/2/"},
+    ]
+    table = _table([rows[:2], rows[2:]])
+    assert await stored_pages(table) == {"h1": "https://a/1/", "h2": "https://a/2/"}
+    assert {c.kwargs["ProjectionExpression"] for c in table.scan.call_args_list} == {
+        "chunkId, sourceUrl"
+    }
+
+
+async def test_stored_pages_raises_on_a_failed_scan() -> None:
+    from src.crawler.reconcile import stored_pages
+
+    error = ClientError({"Error": {"Code": "X", "Message": "m"}}, "Scan")
+    with pytest.raises(DynamoAccessError):
+        await stored_pages(MagicMock(scan=MagicMock(side_effect=error)))
