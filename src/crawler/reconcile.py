@@ -131,3 +131,20 @@ async def forget(diff_table: Any, chunk_ids: list[str]) -> None:
             raise DynamoAccessError("failed to delete ContentDiff rows") from exc
 
     await asyncio.to_thread(_delete)
+
+
+async def stored_pages(diff_table: Any) -> dict[str, str]:
+    """Return ``{url_hash: sourceUrl}`` for every page ContentDiff holds chunks of.
+
+    ``url_hash`` is the part of the chunk id before ``#``, so passing it to the
+    differ as crawled (with no chunks) deletes all of that page's chunks.
+    Raises :class:`DynamoAccessError` if a scan fails.
+    """
+    parts = await asyncio.gather(
+        *[asyncio.to_thread(_scan, diff_table, "chunkId, sourceUrl", i) for i in range(_SEGMENTS)]
+    )
+    return {
+        item["chunkId"].split("#", 1)[0]: item.get("sourceUrl", "")
+        for part in parts
+        for item in part
+    }

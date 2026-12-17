@@ -153,7 +153,25 @@ async def test_crawl_url_returns_the_target_of_a_stub_and_stores_nothing() -> No
     store.put.assert_not_called()
 
 
-async def test_crawl_url_resolves_a_stub_target_against_the_url_after_http_redirects() -> None:
+async def test_crawl_url_does_not_index_a_url_that_http_redirects_elsewhere() -> None:
+    from unittest.mock import AsyncMock
+
+    from src.crawler.handler import _crawl_url
+    from src.crawler.parser import ContentParser
+
+    page = b"<html><head><title>t</title></head><body><p>body</p></body></html>"
+    guard = MagicMock(is_allowed=MagicMock(return_value=True))
+    store = MagicMock(put=AsyncMock())
+    moved = "https://www.jibunbank.co.jp/dir/page.html"
+    with patch("src.crawler.handler._fetch", AsyncMock(return_value=(page, "text/html", moved))):
+        chunks, html, target = await _crawl_url(
+            MagicMock(), "https://www.jibunbank.co.jp/old", guard, ContentParser(), store
+        )
+    assert (chunks, html, target) == ([], b"", moved)
+    store.put.assert_not_called()
+
+
+async def test_crawl_url_treats_a_redirect_to_the_same_normalized_url_as_no_redirect() -> None:
     from unittest.mock import AsyncMock
 
     from src.crawler.handler import _crawl_url
@@ -161,12 +179,113 @@ async def test_crawl_url_resolves_a_stub_target_against_the_url_after_http_redir
 
     stub = b'<html><head><meta http-equiv="refresh" content="0; url=final.html"></head></html>'
     guard = MagicMock(is_allowed=MagicMock(return_value=True))
-    moved = "https://www.jibunbank.co.jp/dir/stub.html"
-    with patch("src.crawler.handler._fetch", AsyncMock(return_value=(stub, "text/html", moved))):
-        _, _, target = await _crawl_url(
-            MagicMock(), "https://www.jibunbank.co.jp/old", guard, ContentParser(), MagicMock()
-        )
+    url = "https://www.jibunbank.co.jp/dir/stub.html"
+    with patch(
+        "src.crawler.handler._fetch", AsyncMock(return_value=(stub, "text/html", url + "#top"))
+    ):
+        _, html, target = await _crawl_url(MagicMock(), url, guard, ContentParser(), MagicMock())
+    assert html == stub
     assert target == "https://www.jibunbank.co.jp/dir/final.html"
+
+
+@pytest.mark.parametrize(
+    ("url", "final"),
+    [
+        (
+            "https://www.jibunbank.co.jp/news/手数料.html",
+            "https://www.jibunbank.co.jp/news/%E6%89%8B%E6%95%B0%E6%96%99.html",
+        ),
+        ("https://www.jibunbank.co.jp/a/", "https://WWW.jibunbank.co.jp:443/a/"),
+    ],
+)
+async def test_crawl_url_does_not_take_an_encoded_url_for_a_redirect(url: str, final: str) -> None:
+    from unittest.mock import AsyncMock
+
+    from src.crawler.handler import _crawl_url
+    from src.crawler.parser import ContentParser
+
+    page = b"<html><head><title>t</title></head><body><p>body</p></body></html>"
+    guard = MagicMock(is_allowed=MagicMock(return_value=True))
+    store = MagicMock(put=AsyncMock(), build_key=MagicMock(return_value="k"))
+    with patch("src.crawler.handler._fetch", AsyncMock(return_value=(page, "text/html", final))):
+        chunks, _, target = await _crawl_url(MagicMock(), url, guard, ContentParser(), store)
+    assert chunks and target is None
+
+
+async def test_crawl_url_does_not_count_a_redirected_pdf_as_a_moved_page() -> None:
+    from unittest.mock import AsyncMock
+
+    from src.crawler.handler import _crawl_url
+    from src.crawler.parser import ContentParser
+
+    guard = MagicMock(is_allowed=MagicMock(return_value=True))
+    final = "https://www.jibunbank.co.jp/pdf/b.pdf"
+    with patch(
+        "src.crawler.handler._fetch", AsyncMock(return_value=(b"%PDF", "application/pdf", final))
+    ):
+        result = await _crawl_url(
+            MagicMock(),
+            "https://www.jibunbank.co.jp/pdf/a.pdf",
+            guard,
+            ContentParser(),
+            MagicMock(),
+        )
+    assert result == ([], b"", None)
+
+
+async def test_crawl_url_reads_an_old_announcement_but_does_not_index_it() -> None:
+    from unittest.mock import AsyncMock
+
+    from src.crawler.handler import _crawl_url
+    from src.crawler.parser import ContentParser
+
+    page = (
+        "<html><head><title>システムメンテナンスのお知らせ</title></head>"
+        "<body><p>2019年4月1日 メンテナンスを行います。</p></body></html>"
+    ).encode()
+    url = "https://www.jibunbank.co.jp/announcement/important/detail/abc/index.html"
+    guard = MagicMock(is_allowed=MagicMock(return_value=True))
+    store = MagicMock(put=AsyncMock())
+    with patch("src.crawler.handler._fetch", AsyncMock(return_value=(page, "text/html", url))):
+        chunks, html, target = await _crawl_url(MagicMock(), url, guard, ContentParser(), store)
+    assert (chunks, html, target) == ([], page, None)
+    store.put.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [(404, "PageGoneError"), (410, "PageGoneError"), (503, "FetchTimeoutError")],
+)
+async def test_fetch_tells_a_missing_page_from_a_failed_fetch(status: int, error: str) -> None:
+    import httpx
+
+    from src.common import errors
+    from src.crawler.handler import _fetch
+
+    transport = httpx.MockTransport(lambda request: httpx.Response(status))
+    async with httpx.AsyncClient(transport=transport) as client:
+        with pytest.raises(getattr(errors, error)):
+            await _fetch(client, "https://www.jibunbank.co.jp/x/")
+
+
+def test_invoke_embedder_spreads_deletes_over_batches(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from src.crawler.handler import _EMBEDDER_DELETE_BATCH_SIZE
+
+    monkeypatch.setenv("EMBEDDER_FUNCTION_NAME", "embedder-fn")
+    deleted = [f"h{i}#0" for i in range(_EMBEDDER_DELETE_BATCH_SIZE * 2 + 1)]
+    added = [
+        ContentChunk(chunk_id="p#0", source_url="https://x/", index=0, text="t", content_hash="h")
+    ]
+    lambda_client = MagicMock()
+    with patch("src.crawler.handler.boto3.client", return_value=lambda_client):
+        _invoke_embedder(DiffResult(added=added, changed=[], deleted=deleted))
+    payloads = [
+        json.loads(call.kwargs["Payload"].decode("utf-8"))
+        for call in lambda_client.invoke.call_args_list
+    ]
+    assert [len(p["delete"]) for p in payloads] == [_EMBEDDER_DELETE_BATCH_SIZE] * 2 + [1]
+    assert [len(p["upsert"]) for p in payloads] == [1, 0, 0]
+    assert [d for p in payloads for d in p["delete"]] == deleted
 
 
 def test_prioritize_puts_sitemap_urls_first_and_reads_visited_ones_again() -> None:
@@ -221,7 +340,14 @@ def test_self_continue_swallows_a_failed_reinvoke() -> None:
 
 
 async def _run_handler(
-    event: dict, monkeypatch, sitemap_urls: list[str], unindexed: list[str] | None = None
+    event: dict,
+    monkeypatch,
+    sitemap_urls: list[str],
+    unindexed: list[str] | None = None,
+    queue: list[str] | None = None,
+    crawl_fn=None,
+    out_of_scope: set[str] | None = None,
+    recheck: list[str] | None = None,
 ):  # type: ignore[no-untyped-def,type-arg]
     from unittest.mock import AsyncMock
 
@@ -232,13 +358,15 @@ async def _run_handler(
     monkeypatch.setenv("CRAWL_CONTENT_BUCKET", "b")
     monkeypatch.setenv("CONTENT_DIFF_TABLE_NAME", "t")
     state = MagicMock(
-        load=AsyncMock(return_value=(deque([f"{base}/q/"]), {f"{base}/top/"})),
+        load=AsyncMock(return_value=(deque(queue or [f"{base}/q/"]), {f"{base}/top/"})),
         save=AsyncMock(),
     )
     seen: list[str] = []
 
     async def crawl(client, url, guard, parser, store):  # type: ignore[no-untyped-def]
         seen.append(url)
+        if crawl_fn is not None:
+            return await crawl_fn(url)
         return [], b"", None
 
     differ = MagicMock(
@@ -257,11 +385,15 @@ async def _run_handler(
         patch.object(h, "_load_guard", AsyncMock(return_value=guard)),
         patch.object(h, "fetch_sitemap_urls", fetch_sitemaps),
         patch.object(h, "_unindexed_page_urls", AsyncMock(return_value=unindexed)),
+        patch.object(
+            h, "_out_of_scope_pages", AsyncMock(return_value=(out_of_scope or set(), recheck or []))
+        ),
         patch.object(h, "_crawl_url", crawl),
         patch.object(h, "_maybe_self_continue"),
         patch.object(h.asyncio, "sleep", AsyncMock()),
     ):
         await h.handler(event, context)
+    _run_handler.differ = differ  # type: ignore[attr-defined]
     return seen, fetch_sitemaps, state
 
 
@@ -448,3 +580,178 @@ async def test_a_failed_forget_still_returns_the_marked_pages(monkeypatch) -> No
         patch.object(h, "forget", AsyncMock(side_effect=DynamoAccessError("x"))),
     ):
         assert await h._unindexed_page_urls(MagicMock(), {"www.jibunbank.co.jp"}) == [f"{base}/a/"]
+
+
+def _hash(url: str) -> str:
+    from src.crawler.parser import ContentParser
+
+    return ContentParser().compute_hash(url)
+
+
+def _deleted_pages() -> set[str]:
+    return _run_handler.differ.diff.await_args.args[1]  # type: ignore[attr-defined,no-any-return]
+
+
+async def test_out_of_scope_urls_are_neither_queued_nor_read(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    base = "https://www.jibunbank.co.jp"
+
+    async def crawl(url):  # type: ignore[no-untyped-def]
+        html = f'<a href="{base}/column/a/">c</a><a href="{base}/new/">n</a>'.encode()
+        return [], html, None
+
+    seen, _, _ = await _run_handler(
+        {"autoContinue": True},
+        monkeypatch,
+        [f"{base}/pc/x/", f"{base}/ces/a/"],
+        queue=[f"{base}/q/", f"{base}/redirect/r/"],
+        crawl_fn=crawl,
+        out_of_scope={"stale"},
+    )
+    assert seen == [f"{base}/q/", f"{base}/new/"]
+    assert "stale" in _deleted_pages()
+
+
+async def test_gone_and_redirected_pages_are_deleted_and_the_target_read(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from src.common.errors import PageGoneError
+
+    base = "https://www.jibunbank.co.jp"
+
+    async def crawl(url):  # type: ignore[no-untyped-def]
+        if url == f"{base}/gone/":
+            raise PageGoneError("404")
+        if url == f"{base}/moved":
+            return [], b"", f"{base}/moved/"
+        return [], b"<p>x</p>", None
+
+    seen, _, _ = await _run_handler(
+        {"autoContinue": True, "chainsLeft": 3},
+        monkeypatch,
+        [],
+        queue=[f"{base}/gone/", f"{base}/moved"],
+        crawl_fn=crawl,
+    )
+    assert seen == [f"{base}/gone/", f"{base}/moved", f"{base}/moved/"]
+    assert {_hash(f"{base}/gone/"), _hash(f"{base}/moved")} <= _deleted_pages()
+
+
+async def test_nothing_vanished_is_deleted_when_too_many_pages_vanish(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from src.common.errors import PageGoneError
+
+    base = "https://www.jibunbank.co.jp"
+    urls = [f"{base}/p{i}/" for i in range(30)]
+
+    async def crawl(url):  # type: ignore[no-untyped-def]
+        if int(url.rstrip("/").rsplit("p", 1)[1]) < 25:
+            raise PageGoneError("404")
+        return [], b"<p>x</p>", None
+
+    await _run_handler(
+        {"autoContinue": True, "chainsLeft": 3}, monkeypatch, [], queue=urls, crawl_fn=crawl
+    )
+    assert _deleted_pages() == {_hash(u) for u in urls[25:]}
+
+
+async def test_out_of_scope_pages_lists_stored_pages_no_crawl_keeps() -> None:
+    from unittest.mock import AsyncMock
+
+    from src.crawler import handler as h
+
+    stored = {
+        "a": "https://www.jibunbank.co.jp/column/x/",
+        "b": "http://www.jibunbank.co.jp/loan/",
+        "c": "https://www.jibunbank.co.jp/loan/",
+        "d": "https://help.jibunbank.co.jp/faq_detail.html?id=1&x=2",
+        "e": "https://help.jibunbank.co.jp/faq_detail.html?id=1284",
+        "f": "",
+    }
+    stored["g"] = "https://www.jibunbank.co.jp/campaign/2019/20190101_x/"
+    stored["h"] = "https://www.jibunbank.co.jp/announcement/2019/a.html"
+    stored["i"] = "http://www.jibunbank.co.jp/campaign/2019/20190101_x/"
+    with patch.object(h, "stored_pages", AsyncMock(return_value=stored)):
+        assert await h._out_of_scope_pages(MagicMock()) == (
+            {"a", "b", "d", "i"},
+            [stored["h"], stored["g"]],
+        )
+    with patch.object(h, "stored_pages", AsyncMock(side_effect=DynamoAccessError("x"))):
+        assert await h._out_of_scope_pages(MagicMock()) == (set(), [])
+
+
+@pytest.mark.parametrize(
+    ("gone", "total", "deleted"), [(20, 30, True), (21, 200, True), (21, 100, False)]
+)
+async def test_vanished_pages_are_deleted_up_to_the_outage_threshold(
+    monkeypatch, gone: int, total: int, deleted: bool
+) -> None:  # type: ignore[no-untyped-def]
+    from src.common.errors import PageGoneError
+
+    base = "https://www.jibunbank.co.jp"
+    urls = [f"{base}/p{i}/" for i in range(total)]
+    gone_urls = set(urls[:gone])
+
+    async def crawl(url):  # type: ignore[no-untyped-def]
+        if url in gone_urls:
+            raise PageGoneError("404")
+        return [], b"<p>x</p>", None
+
+    await _run_handler(
+        {"autoContinue": True, "chainsLeft": 3},
+        monkeypatch,
+        [],
+        queue=urls,
+        crawl_fn=crawl,
+        out_of_scope={"stale"},
+    )
+    pages = _deleted_pages()
+    assert ({_hash(u) for u in gone_urls} <= pages) is deleted
+    assert {_hash(u) for u in urls[gone:]} <= pages
+
+
+async def test_a_meta_refresh_stub_is_not_counted_as_vanished(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from src.common.errors import PageGoneError
+
+    base = "https://www.jibunbank.co.jp"
+    urls = [f"{base}/s{i}/" for i in range(30)]
+
+    async def crawl(url):  # type: ignore[no-untyped-def]
+        if url.startswith(f"{base}/s"):
+            return [], b"<meta http-equiv=refresh>", f"{base}/t/"
+        raise PageGoneError("404")
+
+    await _run_handler(
+        {"autoContinue": True, "chainsLeft": 3}, monkeypatch, [], queue=urls, crawl_fn=crawl
+    )
+    assert {_hash(u) for u in urls} <= _deleted_pages()
+
+
+async def test_stored_dated_pages_are_read_again_after_the_sitemap(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    base = "https://www.jibunbank.co.jp"
+    seen, _, _ = await _run_handler(
+        {"autoContinue": True},
+        monkeypatch,
+        [f"{base}/top/"],
+        recheck=[f"{base}/campaign/2019/20190101_x/"],
+    )
+    assert seen == [f"{base}/top/", f"{base}/campaign/2019/20190101_x/", f"{base}/q/"]
+
+
+async def test_crawl_url_judges_a_campaign_by_a_date_past_the_first_chunk() -> None:
+    import datetime
+    from unittest.mock import AsyncMock
+
+    from src.crawler.handler import _crawl_url
+    from src.crawler.parser import ContentParser
+
+    filler = "特典の詳細です。" * 400
+    page = (
+        "<html><head><title>c</title></head><body>"
+        f"<p>2024年10月開始 {filler}</p><p>期間は2027年12月31日まで</p></body></html>"
+    ).encode()
+    url = "https://www.jibunbank.co.jp/campaign/2024/20241015_x/"
+    guard = MagicMock(is_allowed=MagicMock(return_value=True))
+    store = MagicMock(put=AsyncMock(), build_key=MagicMock(return_value="k"))
+    with (
+        patch("src.crawler.handler._fetch", AsyncMock(return_value=(page, "text/html", url))),
+        patch("src.crawler.scope._today", return_value=datetime.date(2026, 12, 17)),
+    ):
+        chunks, _, _ = await _crawl_url(MagicMock(), url, guard, ContentParser(), store)
+    assert len(chunks) > 1 and "2027年12月" not in chunks[0].text

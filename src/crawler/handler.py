@@ -33,6 +33,14 @@ are read every week. It also finds chunks that ContentDiff records but the
 VectorStore lacks (an Embedder run once failed to store them), marks them
 in ContentDiff so they count as changed, and reads their pages first, so they
 are sent again.
+
+Pages outside the knowledge base's scope (see :mod:`src.crawler.scope`) are
+not read, and what was stored for them is deleted: the first invocation of a
+run deletes every stored page whose URL is out of scope or that no crawl can
+produce again (an ``http://`` twin). A page that answers 404/410, or whose URL
+HTTP-redirects elsewhere, has its chunks deleted; the redirect target is read
+instead. When too many pages of one invocation do so (a site outage or a
+maintenance redirect), none of them is deleted.
 """
 
 from __future__ import annotations
@@ -53,14 +61,16 @@ from aws_lambda_powertools import Logger
 from src.common.errors import (
     CrawlerError,
     FetchTimeoutError,
+    PageGoneError,
     ParseError,
     S3AccessError,
 )
 from src.crawler.differ import DifferEngine, DiffResult
 from src.crawler.parser import ContentChunk, ContentParser
-from src.crawler.reconcile import find_unindexed, forget, mark_unindexed
+from src.crawler.reconcile import find_unindexed, forget, mark_unindexed, stored_pages
 from src.crawler.robots import USER_AGENT, RobotsTxtGuard
 from src.crawler.s3_store import S3ContentStore
+from src.crawler.scope import drop_reason, judged_on_fetch, skip_reason
 from src.crawler.sitemap import fetch_sitemap_urls
 from src.crawler.state_store import CrawlStateStore
 
@@ -86,6 +96,13 @@ _FAQ_HOSTS: frozenset[str] = frozenset({"help.jibunbank.co.jp", "www.help.jibunb
 # PDF's raw bytes returns nearly the entire binary as "text", producing
 # thousands of meaningless chunks for a single document.
 _HTML_CONTENT_TYPES: tuple[str, ...] = ("text/html", "application/xhtml+xml")
+# Pages of one invocation that answered 404/410 or redirected elsewhere: above
+# both this count and this share of the pages fetched, the site is more likely
+# down or in maintenance than reorganized, so none of them is deleted.
+_VANISHED_MIN_COUNT: int = 20
+_VANISHED_MAX_RATIO: float = 0.2
+# Delete ids per Embedder invocation (~70 bytes each), far below the 1 MB limit.
+_EMBEDDER_DELETE_BATCH_SIZE = 2000
 
 
 def _target_urls() -> list[str]:
@@ -247,7 +264,9 @@ async def _unindexed_page_urls(diff_table: Any, allowed_hosts: set[str]) -> list
         resend = {
             cid: url
             for cid, url in missing.items()
-            if _host_of(url) in allowed_hosts and _normalize_url(url) == url
+            if _host_of(url) in allowed_hosts
+            and _normalize_url(url) == url
+            and skip_reason(url) is None
         }
         unreachable = sorted(missing.keys() - resend.keys())
         await mark_unindexed(diff_table, resend)
@@ -266,6 +285,49 @@ async def _unindexed_page_urls(diff_table: Any, allowed_hosts: set[str]) -> list
     return urls
 
 
+async def _out_of_scope_pages(diff_table: Any) -> tuple[set[str], list[str]]:
+    """Return stored pages no crawl keeps, and stored pages to judge again.
+
+    The first are url hashes: pages out of scope, or not normalized. A page
+    not normalized (``http://``, a dropped query string) is never read again,
+    as its normalized twin is read instead, so its chunks would stay forever.
+
+    The second are URLs of stored campaigns and announcements
+    (:func:`judged_on_fetch`): read again at the start of the run, as an ended
+    campaign often loses the links that led to it, so the crawl would not
+    reach it to drop it.
+
+    Never raises: a failure only skips this step for this run.
+    """
+    try:
+        pages = await stored_pages(diff_table)
+    except Exception:
+        logger.exception("out-of-scope cleanup failed; skipped this run")
+        return set(), []
+    reasons: dict[str, int] = {}
+    hashes: set[str] = set()
+    recheck: list[str] = []
+    for url_hash, url in pages.items():
+        if not url:
+            continue  # no URL to judge: keep it rather than guess
+        reason = skip_reason(url) or ("not normalized" if _normalize_url(url) != url else None)
+        if reason is not None:
+            hashes.add(url_hash)
+            reasons[reason] = reasons.get(reason, 0) + 1
+        elif judged_on_fetch(url):
+            recheck.append(url)
+    logger.info(
+        "out-of-scope stored pages to delete",
+        extra={
+            "pages": len(hashes),
+            "stored_pages": len(pages),
+            "by_reason": reasons,
+            "to_judge_again": len(recheck),
+        },
+    )
+    return hashes, sorted(recheck)
+
+
 async def _fetch(client: httpx.AsyncClient, url: str) -> tuple[bytes, str, str]:
     """Fetch a single URL's raw body bytes, Content-Type and URL after HTTP redirects.
 
@@ -274,11 +336,15 @@ async def _fetch(client: httpx.AsyncClient, url: str) -> tuple[bytes, str, str]:
     (e.g. /pc/business/) are Shift_JIS with no HTTP charset header, which httpx
     would otherwise mis-decode into mojibake.
 
-    Raises FetchTimeoutError on failure.
+    Raises PageGoneError on 404/410, FetchTimeoutError on any other failure.
     """
     try:
         response = await client.get(url)
         response.raise_for_status()
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code in (404, 410):
+            raise PageGoneError(f"{url} answered {exc.response.status_code}") from exc
+        raise FetchTimeoutError(f"failed to fetch {url}") from exc
     except httpx.HTTPError as exc:
         raise FetchTimeoutError(f"failed to fetch {url}") from exc
     return response.content, response.headers.get("content-type", ""), str(response.url)
@@ -293,9 +359,13 @@ async def _crawl_url(
 ) -> tuple[list[ContentChunk], bytes, str | None]:
     """Fetch, parse, and store one URL.
 
-    Returns ``(chunks, raw_html_bytes, refresh_target)``. A redirect stub (an
+    Returns ``(chunks, raw_html_bytes, next_url)``. A redirect stub (an
     immediate meta refresh with no body) is not indexed: it yields no chunks,
-    so the diff deletes any it had, and the URL it redirects to.
+    so the diff deletes any it had, and the URL it redirects to. A URL that
+    HTTP-redirects to another page is not indexed either (the page would be
+    stored twice, under both URLs); its next_url is the page redirected to,
+    and no html is returned, as its links belong to that page. A page
+    :func:`drop_reason` rejects yields no chunks but its html, for its links.
     """
     if not guard.is_allowed(url):
         logger.info("robots disallowed, skipping", extra={"url": url})
@@ -305,6 +375,12 @@ async def _crawl_url(
     if not any(ct in content_type.lower() for ct in _HTML_CONTENT_TYPES):
         logger.info("non-HTML content, skipping", extra={"url": url, "content_type": content_type})
         return [], b"", None
+    # Compare both in httpx's encoded form, so a non-ASCII path, an upper-case
+    # host or ":443" does not look like a redirect.
+    moved_to = _normalize_url(str(httpx.URL(final_url)))
+    if moved_to != _normalize_url(str(httpx.URL(url))):
+        logger.info("redirects to another page, not indexed", extra={"url": url, "to": moved_to})
+        return [], b"", moved_to
 
     # Resolve against the URL after any HTTP redirect, as a browser does.
     target = parser.refresh_target(html, final_url)
@@ -313,6 +389,10 @@ async def _crawl_url(
         return [], html, target
 
     chunks = parser.parse(html, url)
+    reason = drop_reason(url, chunks[0].title, "".join(chunk.text for chunk in chunks))
+    if reason is not None:
+        logger.info("out of scope, not indexed", extra={"url": url, "reason": reason})
+        return [], html, None
     url_hash = parser.compute_hash(url)
     for chunk in chunks:
         key = store.build_key(url_hash, chunk.chunk_id)
@@ -344,11 +424,17 @@ def _invoke_embedder(result: DiffResult) -> None:
     deletes = list(result.deleted)
     client = boto3.client("lambda")
 
-    # Batch upserts; send deletes only in the first batch.
-    batches = list(range(0, max(len(upsert_items), 1), _EMBEDDER_BATCH_SIZE))
-    for batch_start in batches:
+    # Upserts go 50 to a batch, deletes 2,000, side by side.
+    batch_count = max(
+        -(-len(upsert_items) // _EMBEDDER_BATCH_SIZE),
+        -(-len(deletes) // _EMBEDDER_DELETE_BATCH_SIZE),
+        1,
+    )
+    for i in range(batch_count):
+        batch_start = i * _EMBEDDER_BATCH_SIZE
         upsert_batch = upsert_items[batch_start : batch_start + _EMBEDDER_BATCH_SIZE]
-        delete_batch: list[str] = deletes if batch_start == 0 else []
+        delete_start = i * _EMBEDDER_DELETE_BATCH_SIZE
+        delete_batch = deletes[delete_start : delete_start + _EMBEDDER_DELETE_BATCH_SIZE]
         payload = {"upsert": upsert_batch, "delete": delete_batch}
         client.invoke(
             FunctionName=function_name,
@@ -383,7 +469,11 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     guards: dict[str, RobotsTxtGuard] = {}
     all_chunks: list[ContentChunk] = []
     crawled_url_hashes: set[str] = set()
+    # Pages that answered 404/410 or redirected elsewhere; deleted at the end
+    # unless there are too many of them (see _VANISHED_MIN_COUNT).
+    vanished_url_hashes: set[str] = set()
     errors: list[str] = []
+    gone = 0
     crawled = 0
 
     async with httpx.AsyncClient(
@@ -392,9 +482,13 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         follow_redirects=True,
     ) as client:
         if "chainsLeft" not in event:
+            out_of_scope, recheck_urls = await _out_of_scope_pages(diff_table)
+            crawled_url_hashes |= out_of_scope
             unindexed_urls = await _unindexed_page_urls(diff_table, allowed_hosts)
             sitemap_urls = await _sitemap_page_urls(client, seeds, allowed_hosts, guards, errors)
-            queue, visited = _prioritize(queue, visited, unindexed_urls + sitemap_urls)
+            first = unindexed_urls + sitemap_urls + recheck_urls
+            in_scope = [u for u in first if skip_reason(u) is None]
+            queue, visited = _prioritize(queue, visited, in_scope)
             queued = set(queue)
 
         while queue:
@@ -410,6 +504,10 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             if url in visited:
                 continue
             visited.add(url)
+            if skip_reason(url) is not None:
+                # Queued before the scope rules; anything stored for it was
+                # deleted by the first invocation of the run.
+                continue
 
             guard = await _load_guard(url, guards, errors)
             if guard is None:
@@ -423,10 +521,13 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 chunks, html, target = await _crawl_url(client, url, guard, parser, store)
                 all_chunks.extend(chunks)
                 crawled += 1
-                crawled_url_hashes.add(parser.compute_hash(url))
+                if target is not None and not html:
+                    vanished_url_hashes.add(parser.compute_hash(url))
+                else:
+                    crawled_url_hashes.add(parser.compute_hash(url))
 
                 # Enqueue discovered same-host links, and the page a stub redirects to.
-                links = parser.extract_links(html, url)
+                links = parser.extract_links(html, url) if html else []
                 if target is not None:
                     links.append(target)
                 for link in links:
@@ -435,6 +536,7 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                         httpx.URL(norm).host in allowed_hosts
                         and norm not in visited
                         and norm not in queued
+                        and skip_reason(norm) is None
                     ):
                         queue.append(norm)
                         queued.add(norm)
@@ -443,6 +545,10 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 # treat as a definitive result for diff purposes (its previous
                 # chunks, if any, are stale and should be marked deleted).
                 crawled_url_hashes.add(parser.compute_hash(url))
+                errors.append(f"{url}: {exc.code}: {exc.message}")
+            except PageGoneError as exc:
+                gone += 1
+                vanished_url_hashes.add(parser.compute_hash(url))
                 errors.append(f"{url}: {exc.code}: {exc.message}")
             except CrawlerError as exc:
                 errors.append(f"{url}: {exc.code}: {exc.message}")
@@ -455,6 +561,15 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         # Log but do not re-raise: the next invocation will simply fail to
         # resume and start a fresh cycle, same as today's behaviour.
         logger.exception("failed to save BFS state; next invocation will start a fresh cycle")
+
+    fetched = crawled + gone
+    if len(vanished_url_hashes) > max(_VANISHED_MIN_COUNT, _VANISHED_MAX_RATIO * fetched):
+        logger.error(
+            "too many pages gone or redirected — none deleted this run",
+            extra={"vanished": len(vanished_url_hashes), "fetched": fetched},
+        )
+    else:
+        crawled_url_hashes |= vanished_url_hashes
 
     result = await differ.diff(all_chunks, crawled_url_hashes)
     await differ.commit(result)

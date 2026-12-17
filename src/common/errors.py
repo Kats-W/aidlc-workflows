@@ -141,6 +141,12 @@ class FetchTimeoutError(CrawlerError):
     retryable = True
 
 
+class PageGoneError(CrawlerError):
+    """Raised when a page answers 404 or 410: it no longer exists."""
+
+    code = "PAGE_GONE"
+
+
 class ParseError(CrawlerError):
     """Raised when crawled content cannot be parsed."""
 
