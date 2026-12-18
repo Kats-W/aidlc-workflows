@@ -75,6 +75,7 @@ from src.common.errors import (
     S3AccessError,
 )
 from src.crawler.differ import DifferEngine, DiffResult
+from src.crawler.faq_links import FaqLinkLog, FaqLinkLogStore, send_report
 from src.crawler.parser import ContentChunk, ContentParser
 from src.crawler.reconcile import find_unindexed, forget, mark_unindexed, stored_pages
 from src.crawler.robots import USER_AGENT, RobotsTxtGuard
@@ -549,6 +550,8 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     # A run that resumes an unfinished cycle does not sweep the FAQ ids again:
     # it would put ~3,000 pages before the pages left over, every week.
     fresh_cycle = not visited
+    link_store = FaqLinkLogStore(bucket=bucket)
+    link_log = FaqLinkLog() if fresh_cycle else await link_store.load(expected=True)
     queued: set[str] = set(queue)
     guards: dict[str, RobotsTxtGuard] = {}
     all_chunks: list[ContentChunk] = []
@@ -618,6 +621,8 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
                 # Enqueue discovered same-host links, and the page a stub redirects to.
                 links = parser.extract_links(html, url) if html else []
+                if html:
+                    _record_faq_links(link_log, parser, html, url)
                 if target is not None:
                     links.append(target)
                 for link in links:
@@ -638,6 +643,7 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 errors.append(f"{url}: {exc.code}: {exc.message}")
             except _FaqNotFoundError:
                 missing_faq_hashes.add(parser.compute_hash(url))
+                link_log.missing.add(url)
             except PageGoneError as exc:
                 gone += 1
                 vanished_url_hashes.add(parser.compute_hash(url))
@@ -646,6 +652,11 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 errors.append(f"{url}: {exc.code}: {exc.message}")
 
             await asyncio.sleep(random.uniform(_MIN_DELAY_SECONDS, _MAX_DELAY_SECONDS))
+
+    # Before the state: once the state marks these pages visited, they are
+    # not read again this cycle, so their links must already be kept, and a
+    # finished cycle's report already sent, whatever fails after this.
+    await _report_dead_faq_links(link_log, link_store, cycle_done=not queue)
 
     try:
         await state_store.save(queue, visited)
@@ -698,6 +709,36 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     logger.info("crawl finished", extra=summary)
     _maybe_self_continue(event, context, len(queue))
     return summary
+
+
+def _record_faq_links(log: FaqLinkLog, parser: ContentParser, html: bytes, page: str) -> None:
+    """Record ``page``'s links to FAQ articles, by their normalized URL."""
+    for link, text in parser.link_texts(html, page):
+        parsed = httpx.URL(_normalize_url(link))
+        if (
+            parsed.host in _FAQ_HOSTS
+            and parsed.path == "/faq_detail.html"
+            and parsed.params.get("id")
+        ):
+            # Recorded under the host the sweep reads, where "not found" is seen.
+            log.add_link(str(parsed.copy_with(host=_FAQ_SWEEP_HOST)), page, text)
+
+
+async def _report_dead_faq_links(
+    log: FaqLinkLog, store: FaqLinkLogStore, *, cycle_done: bool
+) -> None:
+    """Keep the log for the next invocation, or, when the cycle is done, report and clear it."""
+    if not cycle_done:
+        await store.save(log)
+        return
+    dead = log.dead_links()
+    if dead:
+        send_report(dead, incomplete=log.incomplete)
+    elif log.incomplete:
+        logger.warning("no dead links to FAQ articles found, but this cycle's record is incomplete")
+    else:
+        logger.info("no dead links to FAQ articles this cycle")
+    await store.save(FaqLinkLog())
 
 
 def _maybe_self_continue(event: dict[str, Any], context: Any, remaining_queue: int) -> None:

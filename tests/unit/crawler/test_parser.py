@@ -192,3 +192,17 @@ def test_refresh_target_keeps_spaces_inside_a_quoted_url() -> None:
         '<html><head><meta http-equiv="refresh" content="0; URL=\'next page.html\'"></head></html>'
     )
     assert ContentParser().refresh_target(html, "https://x/d/") == "https://x/d/next page.html"
+
+
+def test_link_texts_reads_the_text_or_the_image_alt() -> None:
+    from src.crawler.parser import ContentParser
+
+    html = (
+        '<a href="/faq_detail.html?id=1#top"><span>こちら</span></a>'
+        '<a href="b.html"><img src="i.png" alt="バナー"></a>'
+        '<a href="mailto:x@example.com">mail</a>'
+    )
+    assert ContentParser().link_texts(html, "https://help.jibunbank.co.jp/") == [
+        ("https://help.jibunbank.co.jp/faq_detail.html?id=1", "こちら"),
+        ("https://help.jibunbank.co.jp/b.html", "バナー"),
+    ]

@@ -123,6 +123,28 @@ class ContentParser:
                 links.append(parsed._replace(fragment="").geturl())
         return links
 
+    def link_texts(self, html: bytes | str, base_url: str) -> list[tuple[str, str]]:
+        """Return ``(absolute url, link text)`` for each HTTP/HTTPS link in ``html``.
+
+        The text is the link's visible text, else the ``alt`` of an image in it.
+        """
+        try:
+            soup = BeautifulSoup(html, "html.parser")
+        except Exception:
+            return []
+        found: list[tuple[str, str]] = []
+        for tag in soup.find_all("a", href=True):
+            absolute = urljoin(base_url, str(tag["href"]).strip())
+            parsed = urlparse(absolute)
+            if parsed.scheme not in ("http", "https"):
+                continue
+            text = tag.get_text(" ", strip=True)
+            if not text:
+                img = tag.find("img", alt=True)
+                text = str(img["alt"]).strip() if img is not None else ""
+            found.append((parsed._replace(fragment="").geturl(), text))
+        return found
+
     def refresh_target(self, html: bytes | str, base_url: str) -> str | None:
         """Return the absolute URL a ``<meta http-equiv="refresh">`` sends to, or None.
 

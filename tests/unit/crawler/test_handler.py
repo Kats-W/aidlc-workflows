@@ -351,6 +351,9 @@ async def _run_handler(
     faq: list[str] | None = None,
     stored: set[str] | Exception | None = None,
     visited: set[str] | None = None,
+    link_log=None,  # type: ignore[no-untyped-def]
+    remaining_ms: list[int] | None = None,
+    on_state_save=None,  # type: ignore[no-untyped-def]
 ):  # type: ignore[no-untyped-def,type-arg]
     from unittest.mock import AsyncMock
 
@@ -367,7 +370,7 @@ async def _run_handler(
                 {f"{base}/top/"} if visited is None else visited,
             )
         ),
-        save=AsyncMock(),
+        save=AsyncMock(side_effect=on_state_save),
     )
     seen: list[str] = []
 
@@ -388,8 +391,18 @@ async def _run_handler(
     guard = MagicMock(is_allowed=MagicMock(return_value=True), sitemaps=MagicMock(return_value=[]))
     fetch_sitemaps = AsyncMock(return_value=sitemap_urls)
     unindexed = unindexed or []
-    context = MagicMock(get_remaining_time_in_millis=MagicMock(return_value=900_000))
+    context = MagicMock(
+        get_remaining_time_in_millis=MagicMock(side_effect=remaining_ms, return_value=900_000)
+        if remaining_ms
+        else MagicMock(return_value=900_000)
+    )
+    from src.crawler.faq_links import FaqLinkLog
+
+    link_store = MagicMock(load=AsyncMock(return_value=link_log or FaqLinkLog()), save=AsyncMock())
+    report = MagicMock(return_value=True)
     with (
+        patch.object(h, "FaqLinkLogStore", return_value=link_store),
+        patch.object(h, "send_report", report),
         patch.object(h, "CrawlStateStore", return_value=state),
         patch.object(h, "S3ContentStore"),
         patch.object(h, "DifferEngine", return_value=differ),
@@ -407,6 +420,8 @@ async def _run_handler(
     ):
         await h.handler(event, context)
     _run_handler.differ = differ  # type: ignore[attr-defined]
+    _run_handler.link_store = link_store  # type: ignore[attr-defined]
+    _run_handler.report = report  # type: ignore[attr-defined]
     return seen, fetch_sitemaps, state
 
 
@@ -1022,3 +1037,99 @@ async def test_an_faq_page_whose_title_cannot_be_read_is_still_indexed() -> None
     with patch.object(h, "_fetch", AsyncMock(return_value=(page, "text/html", url))):
         chunks, _, _ = await h._crawl_url(MagicMock(), url, guard, ContentParser(), store)
     assert chunks
+
+
+async def test_dead_faq_links_are_reported_when_the_cycle_ends(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from src.crawler import handler as h
+
+    base = "https://www.jibunbank.co.jp"
+    page = (
+        f'<a href="{_FAQ}7&category=2143&page=1">Welcome期間</a>'
+        f'<a href="{_FAQ}8">ok</a><a href="{base}/x/">other</a>'
+    ).encode()
+
+    async def crawl(url):  # type: ignore[no-untyped-def]
+        if url == f"{_FAQ}7":
+            raise h._FaqNotFoundError(url)
+        return [], page, None
+
+    await _run_handler(
+        {"autoContinue": True, "chainsLeft": 3},
+        monkeypatch,
+        [],
+        queue=[f"{base}/a/", f"{_FAQ}7", f"{_FAQ}8"],
+        crawl_fn=crawl,
+    )
+    _run_handler.report.assert_called_once_with(  # type: ignore[attr-defined]
+        [
+            (f"{_FAQ}7", f"{_FAQ}8", "Welcome期間"),
+            (f"{_FAQ}7", f"{base}/a/", "Welcome期間"),
+            (f"{_FAQ}7", f"{base}/x/", "Welcome期間"),  # reached through the link on /a/
+        ],
+        incomplete=False,
+    )
+    cleared = _run_handler.link_store.save.await_args.args[0]  # type: ignore[attr-defined]
+    assert not cleared.links and not cleared.missing
+
+
+async def test_an_unfinished_cycle_keeps_its_faq_links_and_reports_nothing(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from src.crawler.faq_links import FaqLinkLog
+
+    base = "https://www.jibunbank.co.jp"
+    earlier = FaqLinkLog()
+    earlier.missing.add(f"{_FAQ}9")
+
+    async def crawl(url):  # type: ignore[no-untyped-def]
+        return [], f'<a href="{_FAQ}7">t</a>'.encode(), None
+
+    await _run_handler(
+        {"autoContinue": True, "chainsLeft": 3},
+        monkeypatch,
+        [],
+        queue=[f"{base}/a/", f"{base}/b/"],
+        crawl_fn=crawl,
+        link_log=earlier,
+        remaining_ms=[900_000, 0],
+    )
+    _run_handler.report.assert_not_called()  # type: ignore[attr-defined]
+    _run_handler.link_store.load.assert_awaited_once_with(expected=True)  # type: ignore[attr-defined]
+    saved = _run_handler.link_store.save.await_args.args[0]  # type: ignore[attr-defined]
+    assert saved.links == {f"{_FAQ}7": {f"{base}/a/": "t"}}
+    assert saved.missing == {f"{_FAQ}9"}
+
+
+async def test_a_fresh_cycle_starts_an_empty_faq_link_log(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    await _run_handler({"autoContinue": True}, monkeypatch, [], visited=set())
+    _run_handler.link_store.load.assert_not_awaited()  # type: ignore[attr-defined]
+
+
+async def test_faq_links_are_saved_and_reported_before_the_state(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Once the state marks a page visited it is not read again this cycle."""
+    from src.crawler import handler as h
+
+    order: list[str] = []
+    real = h._report_dead_faq_links
+
+    async def report(*args, **kwargs):  # type: ignore[no-untyped-def]
+        order.append("links")
+        await real(*args, **kwargs)
+
+    async def save_state(*args):  # type: ignore[no-untyped-def]
+        order.append("state")
+
+    with patch.object(h, "_report_dead_faq_links", report):
+        await _run_handler(
+            {"autoContinue": True, "chainsLeft": 3}, monkeypatch, [], on_state_save=save_state
+        )
+    assert order == ["links", "state"]
+
+
+async def test_links_to_the_www_help_host_are_recorded_under_the_swept_host() -> None:
+    from src.crawler import handler as h
+    from src.crawler.faq_links import FaqLinkLog
+    from src.crawler.parser import ContentParser
+
+    log = FaqLinkLog()
+    html = b'<a href="https://www.help.jibunbank.co.jp/faq_detail.html?id=5&page=2">t</a>'
+    h._record_faq_links(log, ContentParser(), html, "https://www.jibunbank.co.jp/a/")
+    assert log.links == {f"{_FAQ}5": {"https://www.jibunbank.co.jp/a/": "t"}}
