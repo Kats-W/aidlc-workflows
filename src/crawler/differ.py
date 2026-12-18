@@ -132,6 +132,10 @@ class DifferEngine:
             },
         )
 
+    async def stored_page_hashes(self) -> set[str]:
+        """Return the url hash of every page the ContentDiff table holds chunks of."""
+        return {chunk_id.split("#", 1)[0] for chunk_id in await self._load_stored_hashes()}
+
     async def _load_stored_hashes(self) -> dict[str, str]:
         """Scan the ContentDiff table and return ``{chunkId: contentHash}``."""
 

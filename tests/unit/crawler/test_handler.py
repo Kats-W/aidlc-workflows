@@ -348,6 +348,9 @@ async def _run_handler(
     crawl_fn=None,
     out_of_scope: set[str] | None = None,
     recheck: list[str] | None = None,
+    faq: list[str] | None = None,
+    stored: set[str] | Exception | None = None,
+    visited: set[str] | None = None,
 ):  # type: ignore[no-untyped-def,type-arg]
     from unittest.mock import AsyncMock
 
@@ -358,7 +361,12 @@ async def _run_handler(
     monkeypatch.setenv("CRAWL_CONTENT_BUCKET", "b")
     monkeypatch.setenv("CONTENT_DIFF_TABLE_NAME", "t")
     state = MagicMock(
-        load=AsyncMock(return_value=(deque(queue or [f"{base}/q/"]), {f"{base}/top/"})),
+        load=AsyncMock(
+            return_value=(
+                deque(queue or [f"{base}/q/"]),
+                {f"{base}/top/"} if visited is None else visited,
+            )
+        ),
         save=AsyncMock(),
     )
     seen: list[str] = []
@@ -372,6 +380,10 @@ async def _run_handler(
     differ = MagicMock(
         diff=AsyncMock(return_value=MagicMock(is_empty=True, added=[], changed=[], deleted=[])),
         commit=AsyncMock(),
+        stored_page_hashes=AsyncMock(
+            side_effect=stored if isinstance(stored, Exception) else None,
+            return_value=stored or set(),
+        ),
     )
     guard = MagicMock(is_allowed=MagicMock(return_value=True), sitemaps=MagicMock(return_value=[]))
     fetch_sitemaps = AsyncMock(return_value=sitemap_urls)
@@ -388,6 +400,7 @@ async def _run_handler(
         patch.object(
             h, "_out_of_scope_pages", AsyncMock(return_value=(out_of_scope or set(), recheck or []))
         ),
+        patch.object(h, "_faq_sweep_urls", AsyncMock(return_value=faq or [])),
         patch.object(h, "_crawl_url", crawl),
         patch.object(h, "_maybe_self_continue"),
         patch.object(h.asyncio, "sleep", AsyncMock()),
@@ -755,3 +768,257 @@ async def test_crawl_url_judges_a_campaign_by_a_date_past_the_first_chunk() -> N
     ):
         chunks, _, _ = await _crawl_url(MagicMock(), url, guard, ContentParser(), store)
     assert len(chunks) > 1 and "2027年12月" not in chunks[0].text
+
+
+_FAQ = "https://help.jibunbank.co.jp/faq_detail.html?id="
+
+
+async def test_faq_ids_are_read_after_the_stored_dated_pages(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    base = "https://www.jibunbank.co.jp"
+    seen, _, _ = await _run_handler(
+        {"autoContinue": True},
+        monkeypatch,
+        [f"{base}/top/"],
+        recheck=[f"{base}/campaign/2019/20190101_x/"],
+        faq=[f"{_FAQ}1", f"{_FAQ}2"],
+        visited=set(),
+    )
+    assert seen == [
+        f"{base}/top/",
+        f"{base}/campaign/2019/20190101_x/",
+        f"{_FAQ}1",
+        f"{_FAQ}2",
+        f"{base}/q/",
+    ]
+
+
+async def test_faq_ids_are_not_swept_by_a_continuing_invocation(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    seen, _, _ = await _run_handler(
+        {"autoContinue": True, "chainsLeft": 3}, monkeypatch, [], faq=[f"{_FAQ}1"]
+    )
+    assert f"{_FAQ}1" not in seen
+
+
+async def test_faq_sweep_covers_every_id_past_the_highest_stored() -> None:
+    from unittest.mock import AsyncMock
+
+    from src.crawler import handler as h
+
+    stored = {
+        "a": f"{_FAQ}5",
+        "b": f"{_FAQ}12",
+        "c": "https://help.jibunbank.co.jp/faq_detail.html",
+        "d": f"{_FAQ}99x",
+        "e": "https://www.jibunbank.co.jp/faq_detail.html?id=500",
+        "f": "",
+    }
+    hosts = {"www.jibunbank.co.jp", "help.jibunbank.co.jp"}
+    with (
+        patch.object(h, "stored_pages", AsyncMock(return_value=stored)),
+        patch.object(h, "_FAQ_ID_MARGIN", 3),
+    ):
+        urls = await h._faq_sweep_urls(MagicMock(), hosts)
+        assert urls == [f"{_FAQ}{i}" for i in range(1, 16)]
+        assert all(h._normalize_url(u) == u for u in urls)
+        assert await h._faq_sweep_urls(MagicMock(), {"www.jibunbank.co.jp"}) == []
+    with patch.object(
+        h, "stored_pages", AsyncMock(return_value={"a": "https://www.jibunbank.co.jp/"})
+    ):
+        assert await h._faq_sweep_urls(MagicMock(), hosts) == []
+    with patch.object(h, "stored_pages", AsyncMock(side_effect=DynamoAccessError("x"))):
+        assert await h._faq_sweep_urls(MagicMock(), hosts) == []
+
+
+_NOT_FOUND_PAGE = (
+    "<html><head><title></title></head><body><p>ホーム 内容参照</p>"
+    "<p>ご指定のFAQは削除されたか見つかりません。</p></body></html>"
+).encode()
+
+
+@pytest.mark.parametrize(
+    ("url", "missing"),
+    [(f"{_FAQ}999999", True), ("https://www.jibunbank.co.jp/news/", False)],
+)
+async def test_crawl_url_reports_an_faq_id_with_no_article(url: str, missing: bool) -> None:
+    from unittest.mock import AsyncMock
+
+    from src.crawler import handler as h
+    from src.crawler.parser import ContentParser
+
+    guard = MagicMock(is_allowed=MagicMock(return_value=True))
+    store = MagicMock(put=AsyncMock(), build_key=MagicMock(return_value="k"))
+    fetched = AsyncMock(return_value=(_NOT_FOUND_PAGE, "text/html", url))
+    with patch.object(h, "_fetch", fetched):
+        if missing:
+            with pytest.raises(h._FaqNotFoundError):
+                await h._crawl_url(MagicMock(), url, guard, ContentParser(), store)
+            store.put.assert_not_called()
+        else:
+            chunks, _, _ = await h._crawl_url(MagicMock(), url, guard, ContentParser(), store)
+            assert chunks
+
+
+async def test_only_stored_faq_ids_with_no_article_are_deleted(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from src.common.errors import PageGoneError
+    from src.crawler import handler as h
+
+    base = "https://www.jibunbank.co.jp"
+    missing = [f"{_FAQ}{i}" for i in range(100)]
+    urls = [*missing, f"{base}/gone/", f"{base}/ok/"]
+
+    async def crawl(url):  # type: ignore[no-untyped-def]
+        if url.startswith(_FAQ):
+            raise h._FaqNotFoundError(url)
+        if url.endswith("/gone/"):
+            raise PageGoneError("404")
+        return [], b"<p>x</p>", None
+
+    await _run_handler(
+        {"autoContinue": True, "chainsLeft": 3},
+        monkeypatch,
+        [],
+        queue=urls,
+        crawl_fn=crawl,
+        stored={_hash(missing[7]), _hash(f"{base}/ok/")},
+    )
+    # 100 ids with no article, one stored: only that one counts against the
+    # outage threshold, so the 404 page is deleted too.
+    assert _deleted_pages() == {_hash(missing[7]), _hash(f"{base}/gone/"), _hash(f"{base}/ok/")}
+
+
+async def test_faq_ids_with_no_article_are_kept_when_stored_pages_cannot_be_read(
+    monkeypatch,
+) -> None:  # type: ignore[no-untyped-def]
+    from src.crawler import handler as h
+
+    async def crawl(url):  # type: ignore[no-untyped-def]
+        raise h._FaqNotFoundError(url)
+
+    await _run_handler(
+        {"autoContinue": True, "chainsLeft": 3},
+        monkeypatch,
+        [],
+        queue=[f"{_FAQ}1"],
+        crawl_fn=crawl,
+        stored=DynamoAccessError("x"),
+    )
+    assert _deleted_pages() == set()
+
+
+async def test_too_many_stored_faq_ids_with_no_article_delete_nothing(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from src.crawler import handler as h
+
+    missing = [f"{_FAQ}{i}" for i in range(30)]
+
+    async def crawl(url):  # type: ignore[no-untyped-def]
+        raise h._FaqNotFoundError(url)
+
+    await _run_handler(
+        {"autoContinue": True, "chainsLeft": 3},
+        monkeypatch,
+        [],
+        queue=missing,
+        crawl_fn=crawl,
+        stored={_hash(u) for u in missing},
+    )
+    assert _deleted_pages() == set()
+
+
+async def test_faq_ids_are_not_swept_when_the_previous_cycle_is_unfinished(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    seen, _, _ = await _run_handler({"autoContinue": True}, monkeypatch, [], faq=[f"{_FAQ}1"])
+    assert f"{_FAQ}1" not in seen
+
+
+async def test_stored_faq_ids_with_no_article_in_a_window_of_empty_ids_delete_nothing(
+    monkeypatch,
+) -> None:  # type: ignore[no-untyped-def]
+    """The help site shows the notice for every id: stored ones are few among them."""
+    from src.crawler import handler as h
+
+    missing = [f"{_FAQ}{i}" for i in range(300)]
+    stored = {_hash(u) for u in missing[::7]}  # 43 stored, 257 never stored
+    ok = [f"https://www.jibunbank.co.jp/p{i}/" for i in range(10)]
+
+    async def crawl(url):  # type: ignore[no-untyped-def]
+        if url.startswith(_FAQ):
+            raise h._FaqNotFoundError(url)
+        return [], b"<p>x</p>", None
+
+    await _run_handler(
+        {"autoContinue": True, "chainsLeft": 3},
+        monkeypatch,
+        [],
+        queue=[*missing, *ok],
+        crawl_fn=crawl,
+        stored=stored,
+    )
+    assert _deleted_pages() == {_hash(u) for u in ok}
+
+
+async def test_faq_sweep_stops_at_the_ceiling() -> None:
+    from unittest.mock import AsyncMock
+
+    from src.crawler import handler as h
+
+    hosts = {"help.jibunbank.co.jp"}
+    with (
+        patch.object(h, "stored_pages", AsyncMock(return_value={"a": f"{_FAQ}100000"})),
+        patch.object(h, "_FAQ_ID_CEILING", 50),
+    ):
+        assert await h._faq_sweep_urls(MagicMock(), hosts) == [f"{_FAQ}{i}" for i in range(1, 51)]
+
+
+def _fixture(name: str) -> bytes:
+    from pathlib import Path
+
+    return (Path(__file__).parent / "fixtures" / name).read_bytes()
+
+
+@pytest.mark.parametrize(
+    ("name", "url", "missing"),
+    [
+        ("faq_not_found.html", f"{_FAQ}999999", True),
+        ("faq_not_found.html", "https://www.help.jibunbank.co.jp/faq_detail.html?id=1", True),
+        ("faq_article.html", f"{_FAQ}576", False),
+        ("faq_not_found.html", "https://www.jibunbank.co.jp/faq_detail.html?id=1", False),
+    ],
+)
+def test_a_live_faq_page_with_no_article_is_told_from_a_real_article(
+    name: str, url: str, missing: bool
+) -> None:
+    """Pages captured from help.jibunbank.co.jp on 2026-12-18."""
+    from src.crawler import handler as h
+    from src.crawler.parser import ContentParser
+
+    chunks = ContentParser().parse(_fixture(name), url)
+    text = "".join(c.text for c in chunks)
+    assert h._is_missing_faq(url, text) is missing
+
+
+@pytest.mark.parametrize(
+    ("url", "text", "missing"),
+    [
+        (f"{_FAQ}1", "ご指定のFAQは\n削除されたか 見つかりません", True),
+        (f"{_FAQ}1", "本文", False),
+        ("https://www.jibunbank.co.jp/x/", "ご指定のFAQは削除されたか見つかりません", False),
+    ],
+)
+def test_missing_faq_is_told_by_the_notice_alone(url: str, text: str, missing: bool) -> None:
+    from src.crawler import handler as h
+
+    assert h._is_missing_faq(url, text) is missing
+
+
+async def test_an_faq_page_whose_title_cannot_be_read_is_still_indexed() -> None:
+    from unittest.mock import AsyncMock
+
+    from src.crawler import handler as h
+    from src.crawler.parser import ContentParser
+
+    url = f"{_FAQ}576"
+    page = b"<html><head><title></title></head><body><p>FAQ answer</p></body></html>"
+    guard = MagicMock(is_allowed=MagicMock(return_value=True))
+    store = MagicMock(put=AsyncMock(), build_key=MagicMock(return_value="k"))
+    with patch.object(h, "_fetch", AsyncMock(return_value=(page, "text/html", url))):
+        chunks, _, _ = await h._crawl_url(MagicMock(), url, guard, ContentParser(), store)
+    assert chunks

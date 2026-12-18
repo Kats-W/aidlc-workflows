@@ -127,3 +127,10 @@ def test_diff_idempotent(texts: list[str]) -> None:
             assert second.is_empty
 
     asyncio.run(_run())
+
+
+async def test_stored_page_hashes_lists_each_page_once(diff_table) -> None:  # type: ignore[no-untyped-def]
+    differ = DifferEngine(diff_table)
+    chunks = [_chunk("a#0", "x"), _chunk("a#1", "y"), _chunk("b#0", "z")]
+    await differ.commit(await differ.diff(chunks))
+    assert await differ.stored_page_hashes() == {"a", "b"}
