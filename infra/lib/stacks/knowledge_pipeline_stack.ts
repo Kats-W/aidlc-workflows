@@ -7,6 +7,7 @@ import * as kms from 'aws-cdk-lib/aws-kms';
 import * as scheduler from 'aws-cdk-lib/aws-scheduler';
 import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as logs from 'aws-cdk-lib/aws-logs';
+import * as sns from 'aws-cdk-lib/aws-sns';
 
 /**
  * Props for {@link KnowledgePipelineStack}.
@@ -123,6 +124,15 @@ export class KnowledgePipelineStack extends cdk.Stack {
     // -----------------------------------------------------------------------
     const crawlerRole = this.makeLambdaRole('CrawlerRole', `${prefix}-crawler-role`, permissionBoundary);
 
+    // Once per crawl cycle, the crawler reports links on public pages to FAQ
+    // articles that no longer exist (src/crawler/faq_links.py). Subscribe an
+    // email address to this topic to receive it; none is subscribed here.
+    const reportTopic = new sns.Topic(this, 'CrawlerReportTopic', {
+      topicName: `${prefix}-crawler-reports`,
+      displayName: 'au Jibun Bank crawler reports',
+      enforceSSL: true,
+    });
+
     const crawler = new lambda.Function(this, 'CrawlerLambda', {
       functionName: `${prefix}-crawler`,
       runtime: lambda.Runtime.PYTHON_3_12,
@@ -147,6 +157,8 @@ export class KnowledgePipelineStack extends cdk.Stack {
         ...commonEnv,
         CRAWLER_TARGET_URLS: JSON.stringify(props.targetUrls),
         EMBEDDER_FUNCTION_NAME: embedder.functionName,
+        CRAWLER_REPORT_TOPIC_ARN: reportTopic.topicArn,
+        ENV_NAME: env,
       },
       logRetention: logs.RetentionDays.THREE_MONTHS,
     });
@@ -197,6 +209,14 @@ export class KnowledgePipelineStack extends cdk.Stack {
         effect: iam.Effect.ALLOW,
         actions: ['s3:ListBucket'],
         resources: [crawlBucketArn],
+      }),
+    );
+    crawlerRole.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'PublishCrawlerReport',
+        effect: iam.Effect.ALLOW,
+        actions: ['sns:Publish'],
+        resources: [reportTopic.topicArn],
       }),
     );
     crawlerRole.addToPolicy(
@@ -325,6 +345,7 @@ export class KnowledgePipelineStack extends cdk.Stack {
 
     new cdk.CfnOutput(this, 'CrawlerFunctionName', { value: crawler.functionName });
     new cdk.CfnOutput(this, 'EmbedderFunctionName', { value: embedder.functionName });
+    new cdk.CfnOutput(this, 'CrawlerReportTopicArn', { value: reportTopic.topicArn });
   }
 
   /**

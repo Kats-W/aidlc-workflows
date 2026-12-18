@@ -387,6 +387,13 @@ export class SharedInfraStack extends cdk.Stack {
           resources: ['*'], // EC2 ENI actions for Lambda VPC access require "*".
         }),
         new iam.PolicyStatement({
+          // Crawler reports (KnowledgePipelineStack CrawlerReportTopic).
+          sid: 'SnsPublish',
+          effect: iam.Effect.ALLOW,
+          actions: ['sns:Publish'],
+          resources: [`arn:aws:sns:${this.region}:${account}:${prefix}-*`],
+        }),
+        new iam.PolicyStatement({
           sid: 'LambdaInvoke',
           effect: iam.Effect.ALLOW,
           actions: ['lambda:InvokeFunction'],
