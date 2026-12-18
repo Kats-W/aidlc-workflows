@@ -41,6 +41,13 @@ produce again (an ``http://`` twin). A page that answers 404/410, or whose URL
 HTTP-redirects elsewhere, has its chunks deleted; the redirect target is read
 instead. When too many pages of one invocation do so (a site outage or a
 maintenance redirect), none of them is deleted.
+
+FAQ articles are not all linked from pages the crawl can read (the FAQ
+category lists are addressed by query parameters the crawl drops), so the
+first invocation of a run also queues every FAQ id from 1 to past the highest
+one stored (:func:`_faq_sweep_urls`). An id with no article answers 200 with a
+"not found" notice; that page is not indexed, and if it was stored it is
+deleted like a page that answered 404.
 """
 
 from __future__ import annotations
@@ -49,6 +56,7 @@ import asyncio
 import json
 import os
 import random
+import re
 import time
 from collections import deque
 from typing import Any
@@ -60,6 +68,7 @@ from aws_lambda_powertools import Logger
 
 from src.common.errors import (
     CrawlerError,
+    DynamoAccessError,
     FetchTimeoutError,
     PageGoneError,
     ParseError,
@@ -103,6 +112,19 @@ _VANISHED_MIN_COUNT: int = 20
 _VANISHED_MAX_RATIO: float = 0.2
 # Delete ids per Embedder invocation (~70 bytes each), far below the 1 MB limit.
 _EMBEDDER_DELETE_BATCH_SIZE = 2000
+# FAQ articles are read by id, from 1 to this many past the highest id stored,
+# so articles published since the last run are read too.
+_FAQ_SWEEP_HOST = "help.jibunbank.co.jp"
+_FAQ_ID_MARGIN = 300
+# Highest id ever swept: a stray stored URL with a huge id must not queue a
+# range the crawl cannot finish within its chains.
+_FAQ_ID_CEILING = 6000
+# What the FAQ host shows, with status 200, for an id with no article.
+_FAQ_NOT_FOUND = "ご指定のFAQは削除されたか見つかりません"
+
+
+class _FaqNotFoundError(Exception):
+    """The FAQ host answered that the article does not exist."""
 
 
 def _target_urls() -> list[str]:
@@ -328,6 +350,44 @@ async def _out_of_scope_pages(diff_table: Any) -> tuple[set[str], list[str]]:
     return hashes, sorted(recheck)
 
 
+async def _faq_sweep_urls(diff_table: Any, allowed_hosts: set[str]) -> list[str]:
+    """Return the URL of every FAQ id from 1 to :data:`_FAQ_ID_MARGIN` past the highest stored.
+
+    Never raises: a failure, or no FAQ article stored, only skips the sweep
+    for this run.
+    """
+    if _FAQ_SWEEP_HOST not in allowed_hosts:
+        if allowed_hosts & _FAQ_HOSTS:
+            logger.warning(
+                "FAQ sweep: seeds use another FAQ host; skipped",
+                extra={"hosts": sorted(allowed_hosts & _FAQ_HOSTS)},
+            )
+        return []
+    try:
+        pages = await stored_pages(diff_table)
+    except Exception:
+        logger.exception("FAQ sweep: failed to read stored pages; skipped this run")
+        return []
+    prefix = f"https://{_FAQ_SWEEP_HOST}/faq_detail.html?id="
+    ids = [
+        int(u[len(prefix) :])
+        for u in pages.values()
+        if u.startswith(prefix) and re.fullmatch(r"[0-9]+", u[len(prefix) :])
+    ]
+    if not ids:
+        logger.warning("FAQ sweep: no FAQ article stored; skipped this run")
+        return []
+    last = max(ids) + _FAQ_ID_MARGIN
+    if last > _FAQ_ID_CEILING:
+        logger.error(
+            "FAQ sweep: highest stored id is past the ceiling; sweep cut there",
+            extra={"highest_stored": max(ids), "ceiling": _FAQ_ID_CEILING},
+        )
+        last = _FAQ_ID_CEILING
+    logger.info("FAQ sweep: queued every FAQ id", extra={"highest_stored": max(ids), "up_to": last})
+    return [f"{prefix}{i}" for i in range(1, last + 1)]
+
+
 async def _fetch(client: httpx.AsyncClient, url: str) -> tuple[bytes, str, str]:
     """Fetch a single URL's raw body bytes, Content-Type and URL after HTTP redirects.
 
@@ -348,6 +408,20 @@ async def _fetch(client: httpx.AsyncClient, url: str) -> tuple[bytes, str, str]:
     except httpx.HTTPError as exc:
         raise FetchTimeoutError(f"failed to fetch {url}") from exc
     return response.content, response.headers.get("content-type", ""), str(response.url)
+
+
+def _is_missing_faq(url: str, text: str) -> bool:
+    """Whether ``url`` is an FAQ page that shows the "not found" notice.
+
+    The FAQ host answers 200 for an id with no article, with an empty
+    ``<title>`` and this notice. Only the notice counts: an empty title alone
+    could also be a real article whose title the parser failed to read, and
+    that article would then be deleted. A page with an empty title and no
+    notice is indexed, with a warning.
+    """
+    if httpx.URL(url).host not in _FAQ_HOSTS:
+        return False
+    return _FAQ_NOT_FOUND in re.sub(r"\s+", "", text)
 
 
 async def _crawl_url(
@@ -389,7 +463,14 @@ async def _crawl_url(
         return [], html, target
 
     chunks = parser.parse(html, url)
-    reason = drop_reason(url, chunks[0].title, "".join(chunk.text for chunk in chunks))
+    text = "".join(chunk.text for chunk in chunks)
+    if _is_missing_faq(url, text):
+        raise _FaqNotFoundError(url)
+    if httpx.URL(url).host in _FAQ_HOSTS and not chunks[0].title.strip():
+        logger.warning(
+            "FAQ page with no title and no not-found notice; indexed", extra={"url": url}
+        )
+    reason = drop_reason(url, chunks[0].title, text)
     if reason is not None:
         logger.info("out of scope, not indexed", extra={"url": url, "reason": reason})
         return [], html, None
@@ -465,6 +546,9 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
     allowed_hosts: set[str] = {httpx.URL(u).host for u in seeds}
     queue, visited = await _load_state(state_store, seeds)
+    # A run that resumes an unfinished cycle does not sweep the FAQ ids again:
+    # it would put ~3,000 pages before the pages left over, every week.
+    fresh_cycle = not visited
     queued: set[str] = set(queue)
     guards: dict[str, RobotsTxtGuard] = {}
     all_chunks: list[ContentChunk] = []
@@ -472,6 +556,9 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     # Pages that answered 404/410 or redirected elsewhere; deleted at the end
     # unless there are too many of them (see _VANISHED_MIN_COUNT).
     vanished_url_hashes: set[str] = set()
+    # FAQ ids with no article. Most were never stored (the sweep reads every
+    # id), so only those stored count as vanished.
+    missing_faq_hashes: set[str] = set()
     errors: list[str] = []
     gone = 0
     crawled = 0
@@ -486,7 +573,10 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             crawled_url_hashes |= out_of_scope
             unindexed_urls = await _unindexed_page_urls(diff_table, allowed_hosts)
             sitemap_urls = await _sitemap_page_urls(client, seeds, allowed_hosts, guards, errors)
-            first = unindexed_urls + sitemap_urls + recheck_urls
+            faq_urls = await _faq_sweep_urls(diff_table, allowed_hosts) if fresh_cycle else []
+            if not fresh_cycle:
+                logger.warning("FAQ sweep: previous cycle unfinished; not swept this run")
+            first = unindexed_urls + sitemap_urls + recheck_urls + faq_urls
             in_scope = [u for u in first if skip_reason(u) is None]
             queue, visited = _prioritize(queue, visited, in_scope)
             queued = set(queue)
@@ -546,6 +636,8 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
                 # chunks, if any, are stale and should be marked deleted).
                 crawled_url_hashes.add(parser.compute_hash(url))
                 errors.append(f"{url}: {exc.code}: {exc.message}")
+            except _FaqNotFoundError:
+                missing_faq_hashes.add(parser.compute_hash(url))
             except PageGoneError as exc:
                 gone += 1
                 vanished_url_hashes.add(parser.compute_hash(url))
@@ -562,7 +654,17 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         # resume and start a fresh cycle, same as today's behaviour.
         logger.exception("failed to save BFS state; next invocation will start a fresh cycle")
 
-    fetched = crawled + gone
+    # An FAQ id with no article counts as fetched only if it was stored: the
+    # ~1,500 ids that never held one would otherwise raise the threshold below
+    # until a whole run of stored articles could vanish unnoticed.
+    missing_stored: set[str] = set()
+    if missing_faq_hashes:
+        try:
+            missing_stored = missing_faq_hashes & await differ.stored_page_hashes()
+        except DynamoAccessError:
+            logger.exception("failed to read stored pages; FAQ articles not found kept this run")
+    vanished_url_hashes |= missing_stored
+    fetched = crawled + gone + len(missing_stored)
     if len(vanished_url_hashes) > max(_VANISHED_MIN_COUNT, _VANISHED_MAX_RATIO * fetched):
         logger.error(
             "too many pages gone or redirected — none deleted this run",
@@ -589,6 +691,8 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         "changed": len(result.changed),
         "deleted": len(result.deleted),
         "remaining_queue": len(queue),
+        "faq_not_found": len(missing_faq_hashes),
+        "faq_not_found_stored": len(missing_stored),
         "errors": errors,
     }
     logger.info("crawl finished", extra=summary)
