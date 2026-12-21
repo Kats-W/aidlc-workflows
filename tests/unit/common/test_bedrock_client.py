@@ -312,3 +312,16 @@ def test_sources_for_dedupes() -> None:
     ]
     bedrock = BedrockClient(client=MagicMock())
     assert bedrock.sources_for(chunks) == ["https://x/1", "https://x/2"]
+
+
+def test_build_prompt_forbids_changing_the_meaning_of_references() -> None:
+    prompt = BedrockClient._build_prompt("q", _CHUNKS, history_text="")
+    assert "参考情報の意味を変えない" in prompt
+    assert "否定や例外は否定・例外のまま" in prompt
+    assert "質問の商品に当てはめない" in prompt
+    assert "共通する手続き" in prompt
+
+
+def test_escalation_hint_is_exempt_from_the_no_added_steps_rule() -> None:
+    prompt = BedrockClient._build_prompt("q", _CHUNKS, history_text="", escalation_hint=True)
+    assert "『参考情報に書かれていない手順を補わない』ルールの唯一の例外" in prompt
