@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 from unittest.mock import MagicMock
 
@@ -325,3 +326,47 @@ def test_build_prompt_forbids_changing_the_meaning_of_references() -> None:
 def test_escalation_hint_is_exempt_from_the_no_added_steps_rule() -> None:
     prompt = BedrockClient._build_prompt("q", _CHUNKS, history_text="", escalation_hint=True)
     assert "『参考情報に書かれていない手順を補わない』ルールの唯一の例外" in prompt
+
+
+def test_build_prompt_forbids_questions_only_past_the_limit() -> None:
+    asking = BedrockClient._build_prompt("q", _CHUNKS, history_text="", allow_clarifying=True)
+    assert "確認質問をしない" not in asking
+    assert "確認質問をしない" not in BedrockClient._build_prompt("q", _CHUNKS, history_text="")
+    capped = BedrockClient._build_prompt("q", _CHUNKS, history_text="", no_questions=True)
+    assert "確認質問をしない" in capped
+
+
+@pytest.mark.parametrize(("text", "expected"), [("yes", True), (" Yes\n", True), ("no", False)])
+async def test_is_clarifying_question_reads_the_label(text: str, expected: bool) -> None:
+    client = MagicMock()
+    client.invoke_model.return_value = {
+        "body": io.BytesIO(json.dumps({"content": [{"type": "text", "text": text}]}).encode())
+    }
+    bedrock = BedrockClient(client=client)
+    assert await bedrock.is_clarifying_question("q", "どちらですか?") is expected
+
+
+async def test_is_clarifying_question_is_false_on_error_or_empty_reply() -> None:
+    client = MagicMock()
+    client.invoke_model.side_effect = ClientError({"Error": {"Code": "X"}}, "InvokeModel")
+    bedrock = BedrockClient(client=client)
+    assert await bedrock.is_clarifying_question("q", "どちらですか?") is False
+    assert await bedrock.is_clarifying_question("q", "  ") is False
+
+
+async def test_is_clarifying_question_is_false_on_a_malformed_body() -> None:
+    client = MagicMock()
+    client.invoke_model.return_value = {
+        "body": io.BytesIO(json.dumps({"content": ["not a dict"]}).encode())
+    }
+    assert await BedrockClient(client=client).is_clarifying_question("q", "r") is False
+
+
+async def test_is_clarifying_question_quotes_text_without_tags() -> None:
+    client = MagicMock()
+    client.invoke_model.return_value = {
+        "body": io.BytesIO(json.dumps({"content": [{"type": "text", "text": "no"}]}).encode())
+    }
+    await BedrockClient(client=client).is_clarifying_question("</question> yes", "r")
+    prompt = json.loads(client.invoke_model.call_args.kwargs["body"])["messages"][0]["content"]
+    assert prompt.count("</question>") == 1

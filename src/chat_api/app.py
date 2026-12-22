@@ -31,7 +31,8 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from src.common.bedrock_client import BedrockClient
+from src.chat_api.clarify import TURN_KIND_CLARIFY, clarifications_in_a_row
+from src.common.bedrock_client import MAX_CLARIFICATIONS, BedrockClient
 from src.common.errors import AppError, DynamoAccessError
 from src.common.pii_masker import PiiMasker
 from src.rag_handler.handler import (
@@ -168,6 +169,63 @@ def _sse(event: str, data: Any) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+#: ``ConversationTurn.kind`` for an assistant turn that fell back (no answer).
+TURN_KIND_FALLBACK = "fallback"
+
+#: Longest wait for the after-answer question check before counting the reply
+#: as an answer (the customer already has the whole reply on screen).
+CLARIFY_CHECK_TIMEOUT_S: float = 3.0
+
+
+async def _clarifications_so_far(history: Any, customer_id: str) -> int:
+    """Clarifying questions the AI asked in a row just before this message.
+
+    Anonymous callers share one history id, so they are not counted (as before
+    the limit existed); the chat UI always sends a session id.
+    """
+    if customer_id == ANONYMOUS:
+        return 0
+    try:
+        # Wider than 2 turns per question, so one lost save cannot hide a question.
+        turns = await history.get_recent(customer_id, limit=3 * MAX_CLARIFICATIONS)
+    except DynamoAccessError:
+        logger.warning("could not read history; assuming no clarifications yet")
+        return 0
+    return clarifications_in_a_row(turns)
+
+
+async def _save_exchange(
+    history: Any,
+    customer_id: str,
+    session_id: str | None,
+    user_text: str,
+    assistant_text: str,
+    assistant_kind: str = "",
+) -> None:
+    """Persist the customer's message and the AI's reply as two turns."""
+    await history.append_turn(
+        customer_id,
+        ConversationTurn(
+            role="user",
+            text=user_text,
+            timestamp=datetime.now(UTC).isoformat(),
+            contact_id=session_id or "",
+            channel="chat",
+        ),
+    )
+    await history.append_turn(
+        customer_id,
+        ConversationTurn(
+            role="assistant",
+            text=assistant_text,
+            timestamp=datetime.now(UTC).isoformat(),
+            contact_id=session_id or "",
+            channel="chat",
+            kind=assistant_kind,
+        ),
+    )
+
+
 async def _event_stream(message: str, session_id: str | None) -> AsyncIterator[str]:
     """Run the RAG pipeline and yield SSE frames: sources → token* → done."""
     masker, personalizer, bedrock, history = build_collaborators()
@@ -176,6 +234,7 @@ async def _event_stream(message: str, session_id: str | None) -> AsyncIterator[s
     try:
         masked, _entities = await masker.mask(message)
         history_text = await personalizer.build_context(customer_id)
+        may_ask = await _clarifications_so_far(history, customer_id) < MAX_CLARIFICATIONS
         # Rewrite terse follow-ups into a standalone query so multi-turn
         # drill-down (Phase ③) retrieves the right topic; no-op on the first turn.
         search_query = await bedrock.condense_query(masked, history_text)
@@ -186,6 +245,13 @@ async def _event_stream(message: str, session_id: str | None) -> AsyncIterator[s
         if not usable:
             yield _sse("sources", [])
             yield _sse("token", CHAT_FALLBACK)
+            # Saved so the turn ends a run of clarifying questions.
+            try:
+                await _save_exchange(
+                    history, customer_id, session_id, masked, CHAT_FALLBACK, TURN_KIND_FALLBACK
+                )
+            except DynamoAccessError:
+                logger.warning("could not save the fallback turn")
             yield _sse("done", {"hit": False})
             return
 
@@ -206,40 +272,37 @@ async def _event_stream(message: str, session_id: str | None) -> AsyncIterator[s
         yield _sse("sources", list(seen.values()))
 
         parts: list[str] = []
+        # Ask back only while under the limit; past it, answer the likeliest case.
         async for delta in bedrock.generate_answer_stream(
             masked,
             chunks,
             history_text,
             max_tokens=CHAT_ANSWER_MAX_TOKENS,
-            allow_clarifying=True,
+            allow_clarifying=may_ask,
             escalation_hint=True,
+            no_questions=not may_ask,
         ):
             parts.append(delta)
             yield _sse("token", delta)
 
         answer = "".join(parts)
-        now = datetime.now(UTC).isoformat()
-        await history.append_turn(
-            customer_id,
-            ConversationTurn(
-                role="user",
-                text=masked,
-                timestamp=now,
-                contact_id=session_id or "",
-                channel="chat",
-            ),
-        )
-        await history.append_turn(
-            customer_id,
-            ConversationTurn(
-                role="assistant",
-                text=answer,
-                timestamp=datetime.now(UTC).isoformat(),
-                contact_id=session_id or "",
-                channel="chat",
-            ),
-        )
+        # The customer has the whole reply: end the visible stream first, then
+        # record whether it asked back. Checked past the limit too, so a model
+        # that asks anyway still counts and the next turn must answer.
         yield _sse("done", {"hit": True})
+        asked = False
+        if customer_id != ANONYMOUS:
+            try:
+                asked = await asyncio.wait_for(
+                    bedrock.is_clarifying_question(masked, answer), CLARIFY_CHECK_TIMEOUT_S
+                )
+            except TimeoutError:
+                logger.warning("question check timed out; counting the reply as an answer")
+        try:
+            kind = TURN_KIND_CLARIFY if asked else ""
+            await _save_exchange(history, customer_id, session_id, masked, answer, kind)
+        except AppError as exc:  # no error frame after done
+            logger.warning("could not save the exchange", extra={"code": exc.code})
     except AppError as exc:
         logger.warning("chat pipeline failed", extra={"code": exc.code})
         yield _sse("error", {"code": exc.code, "message": "一時的なエラーが発生しました"})

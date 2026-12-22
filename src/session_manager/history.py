@@ -39,6 +39,9 @@ class ConversationTurn:
         timestamp: ISO8601 timestamp of the turn.
         contact_id: Amazon Connect contact id this turn belongs to.
         channel: ``"voice"`` or ``"chat"``.
+        kind: For assistant chat turns, ``"clarify"`` when the turn asked a
+            clarifying question, ``"fallback"`` when it could not answer;
+            ``""`` otherwise (and for older items).
     """
 
     role: str
@@ -46,6 +49,7 @@ class ConversationTurn:
     timestamp: str
     contact_id: str
     channel: str
+    kind: str = ""
 
 
 class HistoryRepository:
@@ -74,20 +78,22 @@ class HistoryRepository:
     async def append_turn(self, customer_id: str, turn: ConversationTurn) -> None:
         """Append ``turn`` for ``customer_id`` under ``TURN#<timestamp>``."""
 
+        item: dict[str, Any] = {
+            "customerId": customer_id,
+            "sk": f"TURN#{turn.timestamp}",
+            "role": turn.role,
+            "text": turn.text,
+            "timestamp": turn.timestamp,
+            "contactId": turn.contact_id,
+            "channel": turn.channel,
+            "expiresAt": self._ttl(),
+        }
+        if turn.kind:
+            item["kind"] = turn.kind
+
         def _put() -> None:
             try:
-                self._table.put_item(
-                    Item={
-                        "customerId": customer_id,
-                        "sk": f"TURN#{turn.timestamp}",
-                        "role": turn.role,
-                        "text": turn.text,
-                        "timestamp": turn.timestamp,
-                        "contactId": turn.contact_id,
-                        "channel": turn.channel,
-                        "expiresAt": self._ttl(),
-                    }
-                )
+                self._table.put_item(Item=item)
             except ClientError as exc:
                 raise DynamoAccessError(
                     f"failed to append turn for {customer_id}"
@@ -120,6 +126,7 @@ class HistoryRepository:
                     timestamp=item.get("timestamp", ""),
                     contact_id=item.get("contactId", ""),
                     channel=item.get("channel", ""),
+                    kind=item.get("kind", ""),
                 )
                 for item in response.get("Items", [])
             ]
