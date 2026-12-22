@@ -96,3 +96,24 @@ async def test_ttl_is_now_plus_90_days(history_table, secs: int) -> None:  # typ
     after = int(time.time())
     ttl = int(item["expiresAt"])
     assert before + 90 * _SECONDS_PER_DAY - 60 <= ttl <= after + 90 * _SECONDS_PER_DAY + 60
+
+
+async def test_turn_kind_round_trips_and_defaults_empty(history_table) -> None:  # type: ignore[no-untyped-def]
+    repo = HistoryRepository(table=history_table)
+    await repo.append_turn("cust-1", _turn("2026-06-03T10:00:00+00:00"))
+    clarify = ConversationTurn(
+        role="assistant",
+        text="どのカードですか?",
+        timestamp="2026-06-03T10:01:00+00:00",
+        contact_id="c1",
+        channel="chat",
+        kind="clarify",
+    )
+    await repo.append_turn("cust-1", clarify)
+
+    raw = history_table.get_item(
+        Key={"customerId": "cust-1", "sk": "TURN#2026-06-03T10:00:00+00:00"}
+    )["Item"]
+    assert "kind" not in raw  # an empty kind is not written
+    recent = await repo.get_recent("cust-1", limit=2)
+    assert [t.kind for t in recent] == ["clarify", ""]

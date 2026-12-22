@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 import src.chat_api.app as app_module
 from src.chat_api.app import app
 from src.common.errors import BedrockError, DynamoAccessError
+from src.session_manager.history import ConversationTurn
 from src.vector_store.searcher import SearchHit
 
 # --- fakes ------------------------------------------------------------------
@@ -39,16 +40,28 @@ class _FakePersonalizer:
 
 
 class _FakeHistory:
-    def __init__(self) -> None:
+    def __init__(self, recent: list[Any] | None = None, error: Exception | None = None) -> None:
         self.turns: list[Any] = []
+        self._recent = recent or []
+        self._error = error
+
+    async def get_recent(self, customer_id: str, limit: int = 5) -> list[Any]:
+        if self._error is not None:
+            raise self._error
+        return self._recent[:limit]
 
     async def append_turn(self, customer_id: str, turn: Any) -> None:
         self.turns.append((customer_id, turn))
 
 
 class _FakeBedrock:
-    def __init__(self, deltas: list[str], *, raise_mid: bool = False) -> None:
+    def __init__(
+        self, deltas: list[str], *, raise_mid: bool = False, clarifying: bool = False
+    ) -> None:
         self._deltas = deltas
+        self._clarifying = clarifying
+        self.classified: list[str] = []
+        self.classify_delay = 0.0
         self._raise_mid = raise_mid
         self.embedded: str | None = None
         self.summarized: list[str] = []
@@ -57,6 +70,12 @@ class _FakeBedrock:
     async def embed(self, text: str) -> list[float]:
         self.embedded = text
         return [0.1] * 1024
+
+    async def is_clarifying_question(self, question: str, reply: str) -> bool:
+        self.classified.append(reply)
+        if self.classify_delay:
+            await asyncio.sleep(self.classify_delay)
+        return self._clarifying
 
     async def condense_query(self, message: str, history_text: str) -> str:
         # Emulate the real best-effort contract: rewrite only when there is
@@ -83,8 +102,10 @@ class _FakeBedrock:
         max_tokens: int = 700,
         allow_clarifying: bool = False,
         escalation_hint: bool = False,
+        no_questions: bool = False,
     ) -> AsyncIterator[str]:
         self.allow_clarifying = allow_clarifying
+        self.no_questions = no_questions
         self.escalation_hint = escalation_hint
         for d in self._deltas:
             yield d
@@ -116,8 +137,9 @@ def _install(
     hits: list[SearchHit],
     bedrock: _FakeBedrock,
     personalizer: _FakePersonalizer | None = None,
+    history: _FakeHistory | None = None,
 ) -> _FakeHistory:
-    history = _FakeHistory()
+    history = history or _FakeHistory()
     searcher = _FakeSearcher(hits)
     personalizer = personalizer or _FakePersonalizer()
     monkeypatch.setattr(
@@ -617,3 +639,135 @@ def test_cancel_escalation_refuses_contact_not_started_by_caller(
     assert resp.status_code == 200
     assert resp.json() == {"stopped": False}
     assert connect.stopped == []
+
+
+# --- clarification limit ------------------------------------------------------
+
+
+def _turn(role: str, kind: str = "") -> ConversationTurn:
+    return ConversationTurn(role=role, text="t", timestamp="", contact_id="", channel="chat",
+                            kind=kind)
+
+
+def test_chat_clarifying_reply_is_saved_as_clarify(monkeypatch: pytest.MonkeyPatch) -> None:
+    bedrock = _FakeBedrock(["どちらの", "カードですか?"], clarifying=True)
+    history = _install(monkeypatch, hits=[_hit(0.9)], bedrock=bedrock)
+
+    with TestClient(app) as client:
+        resp = client.post("/chat", json={"message": "カードが壊れた", "sessionId": "s1"})
+
+    events = _parse_sse(resp.text)
+    tokens = "".join(d for e, d in events if e == "token")
+    assert tokens == "どちらのカードですか?"
+    assert dict(events)["done"] == {"hit": True}
+    assert [(t.role, t.kind) for _, t in history.turns] == [("user", ""), ("assistant", "clarify")]
+    assert bedrock.allow_clarifying is True
+    assert bedrock.no_questions is False
+
+
+def test_chat_stops_asking_back_after_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Newest first: two clarifying questions in a row.
+    recent = [_turn("user"), _turn("assistant", "clarify"), _turn("user"),
+              _turn("assistant", "clarify")]
+    bedrock = _FakeBedrock(["答え"])
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=bedrock, history=_FakeHistory(recent))
+
+    with TestClient(app) as client:
+        client.post("/chat", json={"message": "キャッシュカード", "sessionId": "s1"})
+
+    assert bedrock.allow_clarifying is False
+    assert bedrock.no_questions is True
+    assert bedrock.classified == ["答え"]  # still checked: a question past the limit counts
+
+
+def test_chat_one_clarification_so_far_may_still_ask(monkeypatch: pytest.MonkeyPatch) -> None:
+    recent = [_turn("user"), _turn("assistant", "clarify"), _turn("user"), _turn("assistant")]
+    bedrock = _FakeBedrock(["答え"])
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=bedrock, history=_FakeHistory(recent))
+
+    with TestClient(app) as client:
+        client.post("/chat", json={"message": "キャッシュカード", "sessionId": "s1"})
+
+    assert bedrock.allow_clarifying is True
+
+
+def test_chat_history_read_failure_counts_no_clarifications(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bedrock = _FakeBedrock(["答え"])
+    history = _FakeHistory(error=DynamoAccessError("down"))
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=bedrock, history=history)
+
+    with TestClient(app) as client:
+        resp = client.post("/chat", json={"message": "金利", "sessionId": "s1"})
+
+    assert dict(_parse_sse(resp.text))["done"] == {"hit": True}
+    assert bedrock.allow_clarifying is True
+
+
+def test_chat_fallback_is_saved_and_ends_a_run_of_clarifications(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bedrock = _FakeBedrock(["unused"])
+    history = _install(monkeypatch, hits=[_hit(0.1)], bedrock=bedrock)
+
+    with TestClient(app) as client:
+        client.post("/chat", json={"message": "未知の質問", "sessionId": "s1"})
+
+    assert [(t.role, t.kind) for _, t in history.turns] == [("user", ""), ("assistant", "fallback")]
+
+
+def test_chat_answer_under_the_limit_is_checked_and_saved_as_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bedrock = _FakeBedrock(["変動金利は", "年0.5%です"])
+    history = _install(monkeypatch, hits=[_hit(0.9)], bedrock=bedrock)
+
+    with TestClient(app) as client:
+        resp = client.post("/chat", json={"message": "金利", "sessionId": "s1"})
+
+    assert dict(_parse_sse(resp.text))["done"] == {"hit": True}
+    assert bedrock.classified == ["変動金利は年0.5%です"]
+    assert [(t.role, t.kind) for _, t in history.turns] == [("user", ""), ("assistant", "")]
+
+
+def test_chat_question_check_timeout_counts_as_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app_module, "CLARIFY_CHECK_TIMEOUT_S", 0.01)
+    bedrock = _FakeBedrock(["どちらですか?"], clarifying=True)
+    bedrock.classify_delay = 1.0
+    history = _install(monkeypatch, hits=[_hit(0.9)], bedrock=bedrock)
+
+    with TestClient(app) as client:
+        resp = client.post("/chat", json={"message": "カード", "sessionId": "s1"})
+
+    assert dict(_parse_sse(resp.text))["done"] == {"hit": True}
+    assert history.turns[-1][1].kind == ""
+
+
+def test_chat_anonymous_callers_are_not_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    recent = [_turn("user"), _turn("assistant", "clarify"), _turn("user"),
+              _turn("assistant", "clarify")]
+    bedrock = _FakeBedrock(["どちらですか?"], clarifying=True)
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=bedrock, history=_FakeHistory(recent))
+
+    with TestClient(app) as client:
+        client.post("/chat", json={"message": "カード"})
+
+    assert bedrock.allow_clarifying is True
+    assert bedrock.classified == []
+
+
+def test_chat_fallback_save_failure_still_ends_cleanly(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _BrokenHistory(_FakeHistory):
+        async def append_turn(self, customer_id: str, turn: Any) -> None:
+            raise DynamoAccessError("down")
+
+    bedrock = _FakeBedrock(["unused"])
+    _install(monkeypatch, hits=[_hit(0.1)], bedrock=bedrock, history=_BrokenHistory())
+
+    with TestClient(app) as client:
+        resp = client.post("/chat", json={"message": "未知の質問", "sessionId": "s1"})
+
+    events = _parse_sse(resp.text)
+    assert dict(events)["done"] == {"hit": False}
+    assert "error" not in dict(events)

@@ -1,9 +1,11 @@
 #!/usr/bin/env python
 """LLM-as-judge on the chat answer path, over the stratified set plus unanswerable questions.
 
-Runs the web chat's answer step per question (retrieve, keep references at or
-above MIN_HIT_SCORE, answer; the answer model may end with one clarifying
-question) and asks Claude Sonnet to grade the answer. To measure an older
+Runs the web chat per question as app.py does (condense, retrieve, keep
+references at or above MIN_HIT_SCORE, answer) and asks Claude Sonnet to grade
+the final answer. When the AI asks back, a simulated customer (Haiku; it knows
+the FAQ's title, not the answer) replies, for up to MAX_CLARIFICATIONS rounds,
+after which the AI must answer. To measure an older
 prompt, copy these eval files into a worktree of an older commit and run there
 with ``PYTHONPATH=<worktree>`` (the editable install otherwise imports this
 checkout's ``src``).
@@ -44,6 +46,7 @@ import boto3
 from src.common.bedrock_client import (
     ANSWER_MODEL_ID,
     ANTHROPIC_VERSION,
+    RAG_ANSWER_MODEL_ID,
     BedrockClient,
 )
 from src.rag_handler.handler import MIN_HIT_SCORE, TOP_K
@@ -52,6 +55,8 @@ from src.vector_store.store import VectorStore
 from src.vector_store.vector_cache_store import VectorCacheS3Store
 
 HERE = Path(__file__).parent
+#: The chat renders the last five turns as history (Personalizer.build_context).
+HISTORY_TURNS = 5
 sys.path.insert(0, str(HERE))  # retrieval_eval sits beside this file
 from retrieval_eval import _same_page, wilson  # noqa: E402
 
@@ -115,6 +120,17 @@ _OUT_OF_SCOPE = """あなたは銀行チャットボットの厳格な評価者�
 
 以下の JSON のみで回答してください:
 {{"verdict": "<...>", "reason": "<40字以内>"}}"""
+
+
+_CUSTOMER = """あなたは銀行のチャットを使っているお客さまです。
+あなたが知りたいことは次のことです(チャットには見えていません。答えはまだ知りません):
+{need}
+
+ここまでの会話:
+{conversation}
+
+あなたの状況として自然な返事を、話し言葉で1文(40字以内)だけ書いてください。
+知りたいことの答えの中身は書かないでください。返事の本文だけを出力してください。"""
 
 
 def _invoke_text(client: Any, model: str, prompt: str, max_tokens: int) -> str:
@@ -188,8 +204,9 @@ async def _answer(
     message: str,
     chunks: list[dict[str, Any]],
     history_text: str,
-    allow_clarifying: bool,
-) -> str:
+    may_ask: bool,
+) -> tuple[str, bool]:
+    """The chat's answer step as app.py runs it; returns (text, asked_back)."""
     parts = [
         d
         async for d in bedrock.generate_answer_stream(
@@ -197,32 +214,64 @@ async def _answer(
             chunks,
             history_text,
             max_tokens=CHAT_ANSWER_MAX_TOKENS,
-            allow_clarifying=allow_clarifying,
+            allow_clarifying=may_ask,
             escalation_hint=True,
+            no_questions=not may_ask,
         )
     ]
-    return "".join(parts)
+    text = "".join(parts)
+    return text, await bedrock.is_clarifying_question(message, text)
 
 
 async def _run_chat(
-    bedrock: BedrockClient, searcher: CosineSimilaritySearcher, q: dict[str, Any]
+    bedrock: BedrockClient,
+    searcher: CosineSimilaritySearcher,
+    client: Any,
+    q: dict[str, Any],
+    need: str,
 ) -> dict[str, Any]:
-    """The chat's answer step: every usable reference; the model may ask one question."""
-    hits = await searcher.search(await bedrock.embed(q["question"]), top_k=TOP_K)
-    usable = [h for h in hits if h.score >= MIN_HIT_SCORE]
-    row: dict[str, Any] = {"conversation": f"顧客: {q['question']}"}
-    if not usable:
-        row.update(fallback=True, answer="(fallback)", sources=[], context="")
-        return row
-    chunks = [{"text": h.text, "source_url": h.source_url} for h in usable]
-    answer = await _answer(bedrock, q["question"], chunks, "", True)
-    row.update(
-        fallback=False,
-        answer=answer,
-        sources=[h.source_url for h in usable],
-        context="\n\n".join(f"[{i + 1}] {c['text']}" for i, c in enumerate(chunks)),
-    )
-    return row
+    """The web chat, turn by turn: while the AI asks back (at most
+    MAX_CLARIFICATIONS times in a row), a simulated customer replies."""
+    from src.common.bedrock_client import MAX_CLARIFICATIONS
+
+    lines: list[str] = []
+    message = q["question"]
+    clarified = 0
+    while True:
+        history_text = "\n".join(lines[-HISTORY_TURNS:])
+        query = await bedrock.condense_query(message, history_text)
+        hits = await searcher.search(await bedrock.embed(query), top_k=TOP_K)
+        usable = [h for h in hits if h.score >= MIN_HIT_SCORE]
+        conversation = "\n".join([*lines, f"顧客: {message}"])
+        row: dict[str, Any] = {"clarifications": clarified, "conversation": conversation}
+        if not usable:
+            row.update(fallback=True, answer="(fallback)", sources=[], context="")
+            return row
+        chunks = [{"text": h.text, "source_url": h.source_url} for h in usable]
+        may_ask = clarified < MAX_CLARIFICATIONS
+        text, asked = await _answer(bedrock, message, chunks, history_text, may_ask)
+        if not asked:
+            row.update(
+                fallback=False,
+                answer=text,
+                sources=[h.source_url for h in usable],
+                context="\n\n".join(f"[{i + 1}] {c['text']}" for i, c in enumerate(chunks)),
+            )
+            return row
+        lines += [f"顧客: {message}", f"エージェント: {text}"]
+        clarified += 1
+        if clarified > MAX_CLARIFICATIONS:  # asked past the limit despite the prompt
+            row.update(
+                fallback=False,
+                answer=text,
+                sources=[h.source_url for h in usable],
+                context="\n\n".join(f"[{i + 1}] {c['text']}" for i, c in enumerate(chunks)),
+                over_limit=True,
+            )
+            return row
+        prompt = _CUSTOMER.format(need=need, conversation="\n".join(lines))
+        reply = await asyncio.to_thread(_invoke_text, client, RAG_ANSWER_MODEL_ID, prompt, 120)
+        message = reply.strip().splitlines()[0] if reply.strip() else "わかりません"
 
 
 async def main() -> None:
@@ -265,7 +314,9 @@ async def main() -> None:
     async def _one(q: dict[str, Any], in_scope: bool) -> dict[str, Any]:
         async with sem:
             ref = refs.get(q.get("source_url", ""), "(取得できず)")
-            run = await _run_chat(bedrock, searcher, q)
+            # The customer knows their situation (the FAQ's title), not the answer.
+            need = q["faq_title"] if in_scope else q["question"]
+            run = await _run_chat(bedrock, searcher, client, q, need)
             row: dict[str, Any] = {
                 "id": q["id"],
                 "in_scope": in_scope,
@@ -322,6 +373,7 @@ def _summary(ins: list[dict[str, Any]], oos: list[dict[str, Any]]) -> None:
         lo, hi = wilson(k, n)
         print(f"  {name:22s} {k:4d}/{n} {k / n:6.1%} (95% CI {lo:.1%}-{hi:.1%})")
     print(f"  verdicts: {dict(v)}")
+    print(f"  clarifications: {dict(Counter(r.get('clarifications', 0) for r in ins))}")
     graded = [r for r in ins if all(k in r for k in _SCORES)]
     if graded:
         faith = sum(r["faithfulness"] for r in graded) / len(graded)
