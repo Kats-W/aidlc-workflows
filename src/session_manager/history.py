@@ -114,6 +114,9 @@ class HistoryRepository:
                     & Key("sk").begins_with("TURN#"),
                     ScanIndexForward=False,  # descending => newest first
                     Limit=limit,
+                    # A reply right after the chat asked back must see that
+                    # question, or the chat would ask again.
+                    ConsistentRead=True,
                 )
             except ClientError as exc:
                 raise DynamoAccessError(

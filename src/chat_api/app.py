@@ -32,7 +32,12 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from src.chat_api.clarify import TURN_KIND_CLARIFY, clarifications_in_a_row
-from src.common.bedrock_client import MAX_CLARIFICATIONS, BedrockClient
+from src.common.bedrock_client import (
+    ASK_PRODUCT,
+    MAX_CLARIFICATIONS,
+    PRODUCT_CHECK_TIMEOUT_S,
+    BedrockClient,
+)
 from src.common.errors import AppError, DynamoAccessError
 from src.common.pii_masker import PiiMasker
 from src.rag_handler.handler import (
@@ -177,6 +182,15 @@ TURN_KIND_FALLBACK = "fallback"
 CLARIFY_CHECK_TIMEOUT_S: float = 3.0
 
 
+async def _asks_for_product(bedrock: Any, query: str) -> bool:
+    """Whether to ask which product ``query`` is about; ``False`` on timeout."""
+    try:
+        return bool(await asyncio.wait_for(bedrock.needs_product(query), PRODUCT_CHECK_TIMEOUT_S))
+    except TimeoutError:
+        logger.warning("product check timed out; answering without asking")
+        return False
+
+
 async def _clarifications_so_far(history: Any, customer_id: str) -> int:
     """Clarifying questions the AI asked in a row just before this message.
 
@@ -234,12 +248,36 @@ async def _event_stream(message: str, session_id: str | None) -> AsyncIterator[s
     try:
         masked, _entities = await masker.mask(message)
         history_text = await personalizer.build_context(customer_id)
-        may_ask = await _clarifications_so_far(history, customer_id) < MAX_CLARIFICATIONS
+        so_far = await _clarifications_so_far(history, customer_id)
+        may_ask = so_far < MAX_CLARIFICATIONS
         # Rewrite terse follow-ups into a standalone query so multi-turn
         # drill-down (Phase ③) retrieves the right topic; no-op on the first turn.
         search_query = await bedrock.condense_query(masked, history_text)
-        query_vec = await bedrock.embed(search_query)
-        hits = await searcher.search(query_vec, top_k=TOP_K)
+
+        # A new question that names no product ("手数料って無料?") is asked back
+        # first: the search would otherwise answer a look-alike for another
+        # product. Only at the start of a question (no question asked back
+        # yet) and with a session, so the customer's reply has history to join.
+        # Checked before the search, not alongside it: a search started and
+        # then not needed would leave a Bedrock call running in its thread.
+        ask_product = (
+            customer_id != ANONYMOUS
+            and so_far == 0
+            and await _asks_for_product(bedrock, search_query)
+        )
+        if ask_product:
+            # Saved before it is shown, so a quick reply already sees it.
+            try:
+                await _save_exchange(
+                    history, customer_id, session_id, masked, ASK_PRODUCT, TURN_KIND_CLARIFY
+                )
+            except AppError as exc:
+                logger.warning("could not save the product question", extra={"code": exc.code})
+            yield _sse("sources", [])
+            yield _sse("token", ASK_PRODUCT)
+            yield _sse("done", {"hit": True})
+            return
+        hits = await searcher.search(await bedrock.embed(search_query), top_k=TOP_K)
 
         usable = [h for h in hits if h.score >= MIN_HIT_SCORE]
         if not usable:

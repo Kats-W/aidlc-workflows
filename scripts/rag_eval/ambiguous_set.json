@@ -1,0 +1,2384 @@
+[
+ {
+  "faq_id": "1941",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1941",
+  "faq_title": "【じぶん銀行スマホデビット】機種変更をする場合、Apple Payを継続して...",
+  "stratum": "サービス/じぶん銀行スマホデビット",
+  "split": "tune",
+  "id": "amb-1941",
+  "original_question": "スマホを新しくしたら、Apple Payが使えなくなっちゃったんですけどどうすればいいですか？",
+  "question": "Apple Payの設定ってどうやるんですか？",
+  "situation": "スマートフォンを機種変更したので、新しい端末でApple Payを使いたいんです。",
+  "alternatives": [
+   "【じぶん銀行スマホデビット】Apple Payの登録を取り消したいです。Apple...",
+   "【じぶん銀行スマホデビット】Apple Pay（Wallet）に登録できる端末（デ..."
+  ]
+ },
+ {
+  "faq_id": "578",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=578",
+  "faq_title": "不正取引の被害に遭ったとき補償額が支払われなかったり、減額されたりす...",
+  "stratum": "サービス/セキュリティ",
+  "split": "tune",
+  "id": "amb-578",
+  "original_question": "不正取引の被害に遭ったのに、補償がされなかったり減らされたりすることってあるんですか？",
+  "question": "被害に遭った時に補償の対象外になることってあるんですか？",
+  "situation": "暗証番号を他人に教えちゃったんです",
+  "alternatives": [
+   "不審な取引や詐欺被害に遭った場合はどうすればよいですか？",
+   "不正取引で預金口座に損害を受けた場合、補償はしてもらえますか？"
+  ]
+ },
+ {
+  "faq_id": "669",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=669",
+  "faq_title": "預金保険制度とはなんですか。",
+  "stratum": "会社情報/その他",
+  "split": "tune",
+  "id": "amb-669",
+  "original_question": "預金保険制度って何ですか？銀行が潰れたときはどうなるんですか？",
+  "question": "破綻した時に資金って守られるんですか？",
+  "situation": "預金保険制度の対象範囲について詳しく知りたい",
+  "alternatives": [
+   "【円仕組預金】プレミアム金利円定期預金は、預金保険の対象になりますか？",
+   "【じぶん銀行FX】証拠金は預金保険制度の対象ですか？",
+   "「WealthNavi for auじぶん銀行」は預金保険制度の対象ですか？"
+  ]
+ },
+ {
+  "faq_id": "86",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=86",
+  "faq_title": "外貨普通預金口座を開設したその日に解約しようとしたところ、手続きでき...",
+  "stratum": "商品/外貨預金",
+  "split": "tune",
+  "id": "amb-86",
+  "original_question": "外貨普通預金を開設したその日に解約したいんですけど、できますか？",
+  "question": "開設してすぐに解約したいんですけど、いつからできますか？",
+  "situation": "外貨の定期預金を作ったその日のうちに解約しようとしています",
+  "alternatives": [
+   "【外貨預金】外貨定期預金を満期日前に解約することはできますか？",
+   "【外貨仕組預金】外貨ステップアップ定期預金は中途解約できますか？"
+  ]
+ },
+ {
+  "faq_id": "1283",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1283",
+  "faq_title": "【住宅ローン】一部繰上返済の結果はどこで確認できますか。",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1283",
+  "original_question": "住宅ローンを一部繰上返済したんですけど、その結果ってどこで確認できるんですか？",
+  "question": "繰上返済の内容って、あとからどうやって確認するんですか？",
+  "situation": "一部繰上返済をしたので、その結果や詳細をあとから確認したいです。",
+  "alternatives": [
+   "【住宅ローン】今までいくら返済したかはどこで確認できますか。",
+   "【住宅ローン】一部繰上返済を行った場合、その月の通常の返済は行わない...",
+   "【住宅ローン】一部繰上返済の申込方法について教えてください。"
+  ]
+ },
+ {
+  "faq_id": "2823",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2823",
+  "faq_title": "ATMや振込により円定期預金へ直接入金できますか？",
+  "stratum": "商品/円預金",
+  "split": "tune",
+  "id": "amb-2823",
+  "original_question": "定期預金にATMから直接お金を入れることってできないんですか？",
+  "question": "普通預金から定期預金にお金を移すにはどうしたらいいですか？",
+  "situation": "円定期預金を作りたいんですが、ATMや振込で直接入金できるのか知りたいです",
+  "alternatives": [
+   "ATMから振込みはできますか？",
+   "円定期預金口座に入金する方法を教えてください。"
+  ]
+ },
+ {
+  "faq_id": "2781",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2781",
+  "faq_title": "円外貨セット定期は、円定期預金と外貨定期預金で、異なる預入期間を選ぶ...",
+  "stratum": "商品/円外貨セット定期",
+  "split": "tune",
+  "id": "amb-2781",
+  "original_question": "円外貨セット定期って、円と外貨で預入期間を変えることはできますか？",
+  "question": "変更したい場合はどうすればいいですか？",
+  "situation": "円定期預金と外貨定期預金の設定を後から変更したいんです。",
+  "alternatives": [
+   "円外貨セット定期の満期時の取扱い方法を変更することはできますか？",
+   "円定期預金の預入期間や金額は変更できますか？"
+  ]
+ },
+ {
+  "faq_id": "246",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=246",
+  "faq_title": "「キャッシュワン」追加のご返済（随時返済）で一部を返済した場合、その...",
+  "stratum": "商品/キャッシュワン",
+  "split": "tune",
+  "id": "amb-246",
+  "original_question": "キャッシュワンで追加返済した場合、次の返済期日はどうなるんですか？",
+  "question": "追加返済したら、返済期日って変わるんですか？",
+  "situation": "キャッシュワンを使ってるんですけど、期日指定返済を選んでます",
+  "alternatives": [
+   "【キャッシュワン】期日指定返済の場合、何日に入金しても次回の返済期日...",
+   "「じぶんローン」追加のご返済（随時返済）で一部を返済した場合、その月..."
+  ]
+ },
+ {
+  "faq_id": "2273",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2273",
+  "faq_title": "【じぶんプラス】他の金融機関からauじぶん銀行への振込みに振込手数料の...",
+  "stratum": "金利・手数料/手数料",
+  "split": "tune",
+  "id": "amb-2273",
+  "original_question": "じぶんプラスの振込手数料無料って、他行からの入金にも使えるんですか？",
+  "question": "振込手数料って無料になることあるんですか？",
+  "situation": "auじぶん銀行から他の銀行への振込みについて知りたいんです",
+  "alternatives": [
+   "手数料無料で他行の口座へ振込むことはできますか？",
+   "手数料が無料になるサービスはありますか？"
+  ]
+ },
+ {
+  "faq_id": "2359",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2359",
+  "faq_title": "キャンペーンなどのお知らせや商品の紹介に関するメールを受取るにはどう...",
+  "stratum": "各種手続き/登録情報の変更",
+  "split": "tune",
+  "id": "amb-2359",
+  "original_question": "キャンペーンの案内メールを受け取りたいんですけど、どうすればいいですか？",
+  "question": "キャンペーンの通知ってどうやって受け取るんですか？",
+  "situation": "メールの受け取り設定をしたいんですけど、やり方がわかりません",
+  "alternatives": [
+   "エントリーしたキャンペーンはどこから確認できますか？",
+   "キャンペーンにエントリー完了すると、通知などは届きますか。"
+  ]
+ },
+ {
+  "faq_id": "1414",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1414",
+  "faq_title": "AI外貨予測を利用するのに年齢制限はありますか。",
+  "stratum": "商品/外貨預金",
+  "split": "tune",
+  "id": "amb-1414",
+  "original_question": "AI外貨予測って誰でも使えるんですか？",
+  "question": "AI外貨予測って誰でも使えるんですか？",
+  "situation": "利用する際に何か制限がないか確認したいです",
+  "alternatives": [
+   "AI外貨予測とはどのようなサービスですか？",
+   "AI外貨予測を利用するためには、どうしたらいいですか？",
+   "ガラホでAI外貨予測を利用することはできますか？"
+  ]
+ },
+ {
+  "faq_id": "182",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=182",
+  "faq_title": "【じぶんローン】どこのATMで返済できますか？",
+  "stratum": "商品/じぶんローン",
+  "split": "tune",
+  "id": "amb-182",
+  "original_question": "じぶんローンの返済ってどこのATMで出来るんですか？",
+  "question": "手数料ってかかりますか？",
+  "situation": "じぶんローンのATM利用について知りたいんです",
+  "alternatives": [
+   "【じぶんローン】返済はどのようにすればいいですか？",
+   "【じぶんローン】ATMによる借入れ、返済に利用時間の制限はありますか？",
+   "【じぶんローン】どこのATMで借入れできますか？"
+  ]
+ },
+ {
+  "faq_id": "1149",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1149",
+  "faq_title": "【住宅ローン】契約内容が決定した後の変更はできますか？",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1149",
+  "original_question": "住宅ローンの契約内容を後から変更することはできますか？",
+  "question": "申し込み後に内容を変更したいんですが、どうすればいいですか？",
+  "situation": "契約手続きの入力が完了した後なんです",
+  "alternatives": [
+   "【住宅ローン】仮審査の申込内容を変更したいのですが、どうすればよいで...",
+   "【住宅ローン】本審査の途中で借入金額を変更できますか。"
+  ]
+ },
+ {
+  "faq_id": "1820",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1820",
+  "faq_title": "口座開設時にキャッシュカードの配送日は指定できますか？",
+  "stratum": "口座開設/口座開設の手順",
+  "split": "tune",
+  "id": "amb-1820",
+  "original_question": "口座開設したんですけど、キャッシュカードっていつ頃届くんですか？",
+  "question": "カードが届くまでどのくらい時間がかかりますか？",
+  "situation": "口座開設を申し込んだばかりで、カードがいつ届くのか知りたいんです",
+  "alternatives": [
+   "口座開設後、キャッシュカードはいつ届きますか？",
+   "キャッシュカード到着前に「口座振替手続きのお願い」のＥメールが届きま...",
+   "キャッシュカードが発送されたか確認する方法を教えてください。"
+  ]
+ },
+ {
+  "faq_id": "2790",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2790",
+  "faq_title": "【SBI証券】証券会社の口座に振込むにはどうすればよいですか？",
+  "stratum": "商品/株式・投資信託",
+  "split": "tune",
+  "id": "amb-2790",
+  "original_question": "SBI証券の口座にお金を入金したいんですけど、どこに振込めばいいですか？",
+  "question": "振込以外の方法でお金を入れることってできますか？",
+  "situation": "銀行口座から証券会社の口座にお金を移す方法を知りたいんです",
+  "alternatives": [
+   "【SBI証券】入金、出金の方法を教えてください。"
+  ]
+ },
+ {
+  "faq_id": "321",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=321",
+  "faq_title": "【じぶん銀行FX】じぶん銀行FX口座への振替入金が、取引画面に反映される...",
+  "stratum": "商品/じぶん銀行FX",
+  "split": "tune",
+  "id": "amb-321",
+  "original_question": "FX口座に銀行から入金したら、すぐに取引に使えるようになりますか？",
+  "question": "振替えたお金ってすぐに使える?",
+  "situation": "FX口座に証拠金を入金してから、いつから取引を始められるか知りたいです",
+  "alternatives": [
+   "【じぶん銀行FX】じぶん銀行FX口座を開設してから取引の開始までどのくら...",
+   "【じぶん銀行FX】じぶん銀行FX口座にある証拠金を出金できません。"
+  ]
+ },
+ {
+  "faq_id": "1951",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1951",
+  "faq_title": "【住宅ローン】他行で借りた住宅ローンを返済中です。追加で住宅を購入し...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1951",
+  "original_question": "他の銀行で住宅ローン借りてるんですけど、auじぶん銀行でも新しく借りられますか？",
+  "question": "他にもローン返済があるんですけど、申し込みできますか？",
+  "situation": "新しく別の住宅を購入したくて、今返済中のローンが他にもあります",
+  "alternatives": [
+   "【住宅ローン】他の金融機関で住宅ローンを借りています。auじぶん銀行の...",
+   "【住宅ローン】他の金融機関で住宅ローンを借りています。当時よりも不動..."
+  ]
+ },
+ {
+  "faq_id": "268",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=268",
+  "faq_title": "【キャッシュワン】保証料はかかりますか？",
+  "stratum": "商品/キャッシュワン",
+  "split": "tune",
+  "id": "amb-268",
+  "original_question": "キャッシュワンって保証料とか別途でかかったりしないんですか？",
+  "question": "キャッシュワンって、お金がかかることあるんですか？",
+  "situation": "保証料について知りたいんです",
+  "alternatives": [
+   "【キャッシュワン】契約印紙代はかかりますか？",
+   "【キャッシュワン】借入時に手数料はかかりますか？"
+  ]
+ },
+ {
+  "faq_id": "2353",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2353",
+  "faq_title": "定額自動入金サービスを解約し、他のサービスは利用していませんが、口座...",
+  "stratum": "サービス/定額自動入金",
+  "split": "tune",
+  "id": "amb-2353",
+  "original_question": "定額自動入金サービスを辞めたいんですけど、いつまでに手続きすればいいですか？",
+  "question": "解約の手続きっていつまでにやればいいんですか？",
+  "situation": "定額自動入金サービスを解約したいんですが、手続きのタイミングによって次の引落としが実行されちゃう可能性があるって聞いたので。",
+  "alternatives": [
+   "定額自動入金サービスの解約方法を教えてください。《リニューアル前のア...",
+   "定額自動入金サービスの解約方法を教えてください。"
+  ]
+ },
+ {
+  "faq_id": "2495",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2495",
+  "faq_title": "残高不足で定額自動入金サービスの引落としができなかった場合、引落口座...",
+  "stratum": "サービス/定額自動入金",
+  "split": "tune",
+  "id": "amb-2495",
+  "original_question": "定額自動入金の引落としが残高不足で失敗したんですけど、自動で再引落としされますか？",
+  "question": "引落としが失敗したときって、自分でどうすればいいんですか？",
+  "situation": "定額自動入金サービスを使ってるんですけど、引落としがエラーになっちゃって。",
+  "alternatives": [
+   "口座に請求金額分の残高があるはずなのに引落としされませんでした。",
+   "定額自動入金の引落エラー理由が分かりません。どうしたらよいですか？"
+  ]
+ },
+ {
+  "faq_id": "1395",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1395",
+  "faq_title": "【住宅ローン】はじめて住宅ローンのお借り入れを検討していますが、手続...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1395",
+  "original_question": "住宅ローンを初めて借りようと思うんですけど、どんな手順で進めるんですか？",
+  "question": "住宅ローンの申し込みから融資まで、どんな手順で進むんですか？",
+  "situation": "新規でローンを借りるのは初めてなので、全体的な流れを知りたいです。",
+  "alternatives": [
+   "【住宅ローン】土地を先行して購入し、建物の着工金や中間金もすでに支払...",
+   "【住宅ローン】借り換えを検討していますが、手続きの流れはどのようにな..."
+  ]
+ },
+ {
+  "faq_id": "279",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=279",
+  "faq_title": "【キャッシュワン】パソコン、スマートフォンから、利用状況を確認できま...",
+  "stratum": "商品/キャッシュワン",
+  "split": "tune",
+  "id": "amb-279",
+  "original_question": "キャッシュワンの利用状況をスマホで確認したいんですけど、どうすればいいですか？",
+  "question": "会員ページにログインしたら、どんな情報が見られるんですか？",
+  "situation": "キャッシュワンを利用していて、今の借入状況を確認したいんです。",
+  "alternatives": [
+   "【キャッシュワン】これまでの取引履歴の確認はできますか？",
+   "【キャッシュワン】スマートフォンが変わったら何か手続きは必要ですか？"
+  ]
+ },
+ {
+  "faq_id": "1967",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1967",
+  "faq_title": "スマホATM利用時に「スマホ認証サービス利用設定後からスマホATMが利用開...",
+  "stratum": "サービス/スマホATM",
+  "split": "tune",
+  "id": "amb-1967",
+  "original_question": "スマホ認証を設定したあと、スマホATMが使えなくなってるんですが、なぜですか？",
+  "question": "スマホ認証サービスの設定後、どのくらい待つ必要がありますか？",
+  "situation": "スマホ認証サービスを設定したばっかりなんですが、スマホATMがまだ使えないんです。",
+  "alternatives": [
+   "スマホATMの不正利用対策を教えてください",
+   "スマホATMを利用するために、なぜスマホ認証サービスの申込みと設定が必..."
+  ]
+ },
+ {
+  "faq_id": "1604",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1604",
+  "faq_title": "【じぶん銀行スマホデビット】申込みにあたっての条件はありますか？",
+  "stratum": "サービス/じぶん銀行スマホデビット",
+  "split": "tune",
+  "id": "amb-1604",
+  "original_question": "スマホデビットに申し込みたいんですが、何か条件とかあるんですか？",
+  "question": "申し込むにはどうすればいいですか？",
+  "situation": "スマホデビットを申し込もうと思ってるんですけど、やり方がわかりません。",
+  "alternatives": [
+   "【じぶん銀行スマホデビット】申込みできない時間帯はありますか？",
+   "【じぶん銀行スマホデビット】申込み方法について教えてください。"
+  ]
+ },
+ {
+  "faq_id": "2666",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2666",
+  "faq_title": "【普通預金連動型 住宅ローン利息キャッシュバックプログラム】じぶんプ...",
+  "stratum": "キャンペーン/普通預金連動型",
+  "split": "tune",
+  "id": "amb-2666",
+  "original_question": "住宅ローンのキャッシュバックプログラムで、じぶんプラスのステージは誰の口座で判定されるんですか？",
+  "question": "キャッシュバック率ってどうやって決まるんですか？",
+  "situation": "じぶんプラスのステージと給与振込の条件でキャッシュバック率がどう変わるのか知りたいんです。",
+  "alternatives": [
+   "【普通預金連動型 住宅ローン利息キャッシュバックプログラム】じぶんプ...",
+   "【普通預金連動型 住宅ローン利息キャッシュバックプログラム】じぶんプ..."
+  ]
+ },
+ {
+  "faq_id": "1400",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1400",
+  "faq_title": "AI外貨は、何を基準に判断しているのですか？",
+  "stratum": "商品/外貨預金",
+  "split": "tune",
+  "id": "amb-1400",
+  "original_question": "AI外貨ってどういう仕組みで判断してるんですか？",
+  "question": "AIって具体的にどういう仕組みなんですか？",
+  "situation": "判断の基準が知りたいので、どういう分析をしているのか詳しく知りたいんです",
+  "alternatives": [
+   "どのようなAIを使用していますか？"
+  ]
+ },
+ {
+  "faq_id": "1155",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1155",
+  "faq_title": "【住宅ローン】前面道路に接道する「43条但書許可」が必要ですが、取扱わ...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1155",
+  "original_question": "建築基準法の許可が必要な土地なんですが、住宅ローンって組めますか？",
+  "question": "特殊な事情がある物件なんですが、ローン申込みできますか？",
+  "situation": "前面道路に接道するのに43条但書許可が必要な物件を購入予定です。",
+  "alternatives": [
+   "【住宅ローン】住宅ローンの対象となる土地・物件の範囲を教えてください。",
+   "【住宅ローン】自宅を建築します。建築確認申請前ですが、申込みできます..."
+  ]
+ },
+ {
+  "faq_id": "1084",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1084",
+  "faq_title": "【住宅ローン】auじぶん銀行口座をもっています。住宅ローンはどこから申...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1084",
+  "original_question": "既にじぶん銀行の口座を持ってるんですが、住宅ローンはどこから申し込みます？",
+  "question": "住宅ローンの申込みってどうやって進めるんですか？",
+  "situation": "auじぶん銀行の口座を持っていて、住宅ローンの申込み方法を知りたいです",
+  "alternatives": [
+   "【住宅ローン】現在海外に住んでいますが、申込みできますか。",
+   "【住宅ローン】書面での申込みはできますか。"
+  ]
+ },
+ {
+  "faq_id": "1000",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1000",
+  "faq_title": "【スマホ認証サービス】申込みたいのですが。",
+  "stratum": "サービス/セキュリティ",
+  "split": "tune",
+  "id": "amb-1000",
+  "original_question": "スマホ認証サービスを使いたいんですけど、何が必要ですか？",
+  "question": "このサービスを使うには、どんな準備が必要ですか？",
+  "situation": "スマホ認証サービスについて、これからはじめようと思ってるんです",
+  "alternatives": [
+   "スマホATMを利用するために、なぜスマホ認証サービスの申込みと設定が必...",
+   "【スマホ認証サービス】どのようなサービスですか。",
+   "振込時のスマホ認証サービスの利用方法を教えてください。"
+  ]
+ },
+ {
+  "faq_id": "1334",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1334",
+  "faq_title": "入出金明細をダウンロードすることはできますか？",
+  "stratum": "アプリ・取引ツール/インターネットバンキング",
+  "split": "tune",
+  "id": "amb-1334",
+  "original_question": "銀行の取引履歴をエクセルで管理したいんですけど、ダウンロードできますか？",
+  "question": "過去の明細って確認できますか？",
+  "situation": "円普通預金の入出金明細をダウンロードしたいんです。",
+  "alternatives": [
+   "じぶん銀行決済の利用履歴はどこで確認できますか？",
+   "【口座振替プログラム】過去に口座振替の履歴があるか確認できますか？"
+  ]
+ },
+ {
+  "faq_id": "2805",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2805",
+  "faq_title": "【じぶんプラス】特別条件でゴールドステージの場合にスタンプを獲得する...",
+  "stratum": "じぶんプラス/ステージ判定",
+  "split": "tune",
+  "id": "amb-2805",
+  "original_question": "ゴールドステージからプレミアムにランクアップさせるにはどうすればいいんですか？",
+  "question": "ゴールドステージからアップするには、どんな方法がありますか？",
+  "situation": "特別条件でゴールドステージなんですが、プレミアムに上げたいんです",
+  "alternatives": [
+   "【じぶんプラス】特別条件でゴールドステージですが、プレミアムステージ..."
+  ]
+ },
+ {
+  "faq_id": "862",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=862",
+  "faq_title": "口座開設の申込番号はどこで確認できますか？",
+  "stratum": "口座開設/本人確認書類",
+  "split": "tune",
+  "id": "amb-862",
+  "original_question": "口座開設の申込番号ってどこで確認するんですか？",
+  "question": "口座開設の手続き中に送られてくるメールって、どこで見られますか？",
+  "situation": "口座開設を申し込んだばかりで、送られてきたメールの内容を確認したいんです。",
+  "alternatives": [
+   "口座開設の申込み後、口座番号はいつ確認できますか？",
+   "【口座開設＆ご入金キャンペーン】口座開設申込日を確認する方法はありま..."
+  ]
+ },
+ {
+  "faq_id": "2598",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2598",
+  "faq_title": "【普通預金連動型 住宅ローン（変動金利）利息キャッシュバックキャンペ...",
+  "stratum": "キャンペーン/普通預金連動型",
+  "split": "tune",
+  "id": "amb-2598",
+  "original_question": "住宅ローンの利息キャッシュバックキャンペーンって今やってますか？",
+  "question": "このキャンペーンっていつまで受け付けてるんですか？",
+  "situation": "キャッシュバックがいつ振り込まれるのか、またはいつまでにエントリーすればいいのか知りたい",
+  "alternatives": [
+   "【普通預金連動型 住宅ローン（変動金利）利息キャッシュバックキャンペ...",
+   "【普通預金連動型 住宅ローン（変動金利）利息キャッシュバックキャンペ...",
+   "【普通預金連動型 住宅ローン（変動金利）利息キャッシュバックキャンペ..."
+  ]
+ },
+ {
+  "faq_id": "2076",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2076",
+  "faq_title": "【じぶんローン】ローンカードの再発行手続きは、どうすればいいですか？",
+  "stratum": "商品/じぶんローン",
+  "split": "tune",
+  "id": "amb-2076",
+  "original_question": "じぶんローンのカードを紛失したんですが、再発行ってどうやるんですか？",
+  "question": "ローンカードを新しくしてもらいたいんですけど、どうしたらいいですか？",
+  "situation": "ローンカードを再発行してもらう必要があるんです。",
+  "alternatives": [
+   "【じぶんローン】ローンカードを破損したのですが、どうすればいいですか？",
+   "【じぶんローン】ローンカードを紛失したのですが、どうしたらいいですか？",
+   "【じぶんローン】ローンカードを再発行する場合、手数料はかかりますか？"
+  ]
+ },
+ {
+  "faq_id": "600",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=600",
+  "faq_title": "暗証番号を忘れました。",
+  "stratum": "各種手続き/登録情報の変更",
+  "split": "tune",
+  "id": "amb-600",
+  "original_question": "暗証番号を忘れちゃったんですけど、どうしたらいいですか？",
+  "question": "暗証番号を再設定するにはどうすればいいですか？",
+  "situation": "普通預金口座の暗証番号を忘れてしまったんです。",
+  "alternatives": [
+   "【じぶんローン】ローン暗証番号を忘れてしまったのですが、どうすればい...",
+   "【キャッシュワン】ローン暗証番号を忘れてしまったのですが、どうすれば...",
+   "暗証番号がロックされました。どうすればよいですか？"
+  ]
+ },
+ {
+  "faq_id": "1898",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1898",
+  "faq_title": "【住宅ローン】連帯債務で契約している住宅ローンを単独名義で借り換えす...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1898",
+  "original_question": "連帯債務の住宅ローンを単独名義に変えて借り換えできますか？",
+  "question": "借り換えするときに名義を変更することはできますか？",
+  "situation": "連帯債務で契約している住宅ローンを、単独名義で借り換えしたいんです。",
+  "alternatives": [
+   "【住宅ローン】不動産会社を介さずに自宅を購入しました。住宅ローンの借...",
+   "【住宅ローン】連帯債務で住宅ローンを組んでいます。auじぶん銀行に借り..."
+  ]
+ },
+ {
+  "faq_id": "2747",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2747",
+  "faq_title": "以前口座を解約したことがあっても、再度口座開設すると「デビュー応援定...",
+  "stratum": "キャンペーン/デビュー応援定期預金",
+  "split": "tune",
+  "id": "amb-2747",
+  "original_question": "昔この銀行の口座を閉じたんですけど、また新しく口座を作ることってできますか？",
+  "question": "昔解約した口座で、また開設できるんですか？",
+  "situation": "以前auじぶん銀行の口座を解約したことがあるので、再度開設できるか確認したい",
+  "alternatives": [
+   "過去に口座を解約したことがあっても、口座開設の申込みはできますか？",
+   "口座開設時に「お客さまの口座は既に開設されています」と表示された場合..."
+  ]
+ },
+ {
+  "faq_id": "2756",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2756",
+  "faq_title": "「円普通預金利息」の振込に、プレミアム金利優遇の特典は含まれますか？",
+  "stratum": "キャンペーン/プレミアム金利優遇",
+  "split": "tune",
+  "id": "amb-2756",
+  "original_question": "普通預金の利息に金利優遇の特典って含まれてるんですか？",
+  "question": "金利優遇の特典って利息に含まれてるんですか？",
+  "situation": "プレミアム金利優遇を申し込んでいます。",
+  "alternatives": [
+   "「円普通預金利息」の振込に、まとめて金利優遇の特典は含まれますか？",
+   "「円普通預金利息」の振込に、auマネ活 金利優遇の特典は含まれますか？"
+  ]
+ },
+ {
+  "faq_id": "2626",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2626",
+  "faq_title": "【WINTICKET】チャージ・精算に手数料はかかりますか？",
+  "stratum": "くじ・公営競技/WINTICKET",
+  "split": "tune",
+  "id": "amb-2626",
+  "original_question": "WINTICKETにチャージするときに手数料ってかかりますか？",
+  "question": "auじぶん銀行を使うときって、お金がかかるんですか？",
+  "situation": "WINTICKETでチャージと精算をしたいんです",
+  "alternatives": [
+   "【WINTICKET】WINTICKETの使い方などを教えてください。",
+   "Edyチャージの手数料はいくらですか。"
+  ]
+ },
+ {
+  "faq_id": "2341",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2341",
+  "faq_title": "【法人：パソコンサービス：はじめてのご利用】利用マニュアルはどこから...",
+  "stratum": "法人サービス/パソコンサービス",
+  "split": "tune",
+  "id": "amb-2341",
+  "original_question": "法人のパソコンサービスを初めて使うんですが、マニュアルはどこにありますか？",
+  "question": "パソコンサービスを使い始めるには、どんな手順を踏めばいいんですか？",
+  "situation": "法人で新しくパソコンサービスの利用を始めようとしています",
+  "alternatives": [
+   "【法人：パソコンサービス：はじめてのご利用】新パソコンサービスを利用...",
+   "【法人：パソコンサービス：はじめてのご利用】パソコンサービスの初回利..."
+  ]
+ },
+ {
+  "faq_id": "174",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=174",
+  "faq_title": "【じぶんローン】審査を通過しなかった場合、理由は教えてもらえますか？",
+  "stratum": "商品/じぶんローン",
+  "split": "tune",
+  "id": "amb-174",
+  "original_question": "じぶんローンの審査に落ちたんですが、理由を教えてもらえますか？",
+  "question": "審査について詳しく教えてもらえますか？",
+  "situation": "じぶんローンの審査に申し込んだんです",
+  "alternatives": [
+   "【住宅ローン】審査に落ちたのですが理由を教えてくれますか？",
+   "【じぶんローン】審査結果はいつごろ、どのように教えてもらえますか？"
+  ]
+ },
+ {
+  "faq_id": "1995",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1995",
+  "faq_title": "【相続（提出書類）】遺産分割協議書を作成しました。相続書類と一緒に提...",
+  "stratum": "各種手続き/相続",
+  "split": "tune",
+  "id": "amb-1995",
+  "original_question": "相続の手続きで作成した遺産分割協議書をどうやって銀行に提出すればいいですか？",
+  "question": "書類をどうやって提出したらいいですか？",
+  "situation": "相続の手続きに必要な書類が揃ったので、銀行に提出する方法を知りたいです。",
+  "alternatives": [
+   "【相続（提出書類）】相続の手続きを行う際に必要な書類は何ですか。",
+   "【相続（提出書類）】相続届の記入方法を教えてください。"
+  ]
+ },
+ {
+  "faq_id": "744",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=744",
+  "faq_title": "auじぶん銀行口座へ登録できるau IDに条件はありますか？",
+  "stratum": "じぶんプラス/Pontaポイント・au",
+  "split": "tune",
+  "id": "amb-744",
+  "original_question": "auじぶん銀行の口座にau IDを登録したいんですけど、何か条件があるんですか？",
+  "question": "au IDを登録するときに名義が違うとどうなるんですか？",
+  "situation": "口座の名義とau IDの名義が異なっている状況です",
+  "alternatives": [
+   "auじぶん銀行口座へau IDを登録（紐づけ）する方法を教えてください。",
+   "au IDの登録ができません。"
+  ]
+ },
+ {
+  "faq_id": "311",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=311",
+  "faq_title": "【じぶん銀行FX】じぶん銀行FXで可能な注文の種類について教えてください。",
+  "stratum": "商品/じぶん銀行FX",
+  "split": "tune",
+  "id": "amb-311",
+  "original_question": "じぶん銀行FXではどんな種類の注文が使えるんですか？",
+  "question": "注文について何か制限とかあるんですか？",
+  "situation": "じぶん銀行FXでいろいろな注文方法を使ってみたいので、事前に確認したいんです。",
+  "alternatives": [
+   "【じぶん銀行FX】新規注文1回あたりの上限はありますか？",
+   "【じぶん銀行FX】注文に有効期間はありますか？"
+  ]
+ },
+ {
+  "faq_id": "1140",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1140",
+  "faq_title": "【住宅ローン】初回返済日はいつになりますか。",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1140",
+  "original_question": "住宅ローンの借り入れ後、初回の返済はいつになるんですか？",
+  "question": "返済日ってどうやって決まるんですか？",
+  "situation": "借入日と指定した返済日の関係で初回返済日がいつになるか知りたいです",
+  "alternatives": [
+   "【住宅ローン】初回返済額はなぜ2回目以降の返済額と異なるのですか？",
+   "【住宅ローン】返済日が、土・日・祝休日や年末年始の場合は、いつ返済と..."
+  ]
+ },
+ {
+  "faq_id": "2509",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2509",
+  "faq_title": "【15歳未満のお子さまの口座】親がauじぶん銀行口座を持っていなくても子...",
+  "stratum": "サービス/15歳未満の口座開設・お取引等",
+  "split": "tune",
+  "id": "amb-2509",
+  "original_question": "私が銀行口座を持ってないんですが、子どもの口座は作れますか？",
+  "question": "子どもの口座を開設するときに親の口座ってどうしたらいいんですか？",
+  "situation": "私がauじぶん銀行の口座を持っていないので、子どもの口座開設に影響するのか知りたい。",
+  "alternatives": [
+   "【15歳未満のお子さまの口座】子どもの口座を開設できますか？",
+   "未成年の子どもの口座を開設できますか？"
+  ]
+ },
+ {
+  "faq_id": "2489",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2489",
+  "faq_title": "ウェブから口座開設を申込後、申込完了のメールが届きません。どうすれば...",
+  "stratum": "口座開設/キャッシュカード発行までのよくあるご質問",
+  "split": "tune",
+  "id": "amb-2489",
+  "original_question": "口座開設を申し込んだのに、完了メールが届きません。どうしたらいい？",
+  "question": "メールが届かないときはどうしたらいいですか？",
+  "situation": "ウェブから口座開設を申込んで、申込完了のメールが届いていません",
+  "alternatives": [
+   "じぶん銀行アプリから口座開設申込後、2週間以上経ってもメールやキャッ..."
+  ]
+ },
+ {
+  "faq_id": "2186",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2186",
+  "faq_title": "【じぶんプラス】auユーザー以外の人でもPontaポイントをためることはで...",
+  "stratum": "じぶんプラス/Pontaポイント・au",
+  "split": "tune",
+  "id": "amb-2186",
+  "original_question": "au使ってないんですけど、Pontaポイント貯められますか？",
+  "question": "Pontaポイントって何に使えるんですか？",
+  "situation": "auユーザーではないのですが、じぶん銀行でポイントをためたいんです",
+  "alternatives": [
+   "じぶんプラスで加算されたPontaポイントの使い方を教えてください。",
+   "【じぶんプラス】先月までにためた（今月加算された）Pontaポイントはど..."
+  ]
+ },
+ {
+  "faq_id": "1750",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1750",
+  "faq_title": "【auのiDeCo】iDeCoの掛金引落口座に、auじぶん銀行を指定できますか？",
+  "stratum": "商品/株式・投資信託",
+  "split": "tune",
+  "id": "amb-1750",
+  "original_question": "iDeCoの掛金をこの銀行口座から引き落としできますか？",
+  "question": "引落口座の変更って、どうやって手続きするんですか？",
+  "situation": "auじぶん銀行の口座から別の銀行の口座に変更したいです",
+  "alternatives": [
+   "【キャッシュワン】口座引落としはできますか？",
+   "【じぶんローン】口座引落としはできますか？"
+  ]
+ },
+ {
+  "faq_id": "1854",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1854",
+  "faq_title": "ガラホで利用できますか？",
+  "stratum": "ケータイサービスの終了について",
+  "split": "tune",
+  "id": "amb-1854",
+  "original_question": "ガラホでもこのサービス使えますか？",
+  "question": "ガラホでそのサービス使えるんですか？",
+  "situation": "ガラホに機種変更したので、銀行のサービスが使えるか確認したいんです",
+  "alternatives": [
+   "ガラホで利用できないサービスはありますか？",
+   "【じぶん銀行totoアプリ】ガラホですが、利用できますか？",
+   "ガラホへ機種変更しました。auじぶん銀行は利用できますか？"
+  ]
+ },
+ {
+  "faq_id": "528",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=528",
+  "faq_title": "ログインパスワードを忘れました。再設定の方法を教えてください。",
+  "stratum": "アプリ・取引ツール/インターネットバンキング",
+  "split": "tune",
+  "id": "amb-528",
+  "original_question": "ログインパスワードを忘れちゃったんですけど、どうやって再設定するんですか？",
+  "question": "再設定ってどうやるんですか？",
+  "situation": "個人で、キャッシュカードを持ってて、ログインパスワードを忘れちゃったんです",
+  "alternatives": [
+   "再設定手続きについて教えてください。"
+  ]
+ },
+ {
+  "faq_id": "1398",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1398",
+  "faq_title": "AI外貨予測とはどのようなサービスですか？",
+  "stratum": "商品/外貨預金",
+  "split": "tune",
+  "id": "amb-1398",
+  "original_question": "AI外貨予測ってどんなサービスなんですか？",
+  "question": "このサービスってどういう仕組みなんですか？",
+  "situation": "AI外貨予測がどのような技術を使って予測しているのか知りたいです",
+  "alternatives": [
+   "どのようなAIを使用していますか？"
+  ]
+ },
+ {
+  "faq_id": "1138",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1138",
+  "faq_title": "【住宅ローン】返済日に返済額が足りなかった場合、どうなりますか。",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1138",
+  "original_question": "住宅ローンの返済日に返済額が足りなかったらどうなるんですか？",
+  "question": "遅延損害金って、いつから発生するんですか？",
+  "situation": "返済日に返済額が足りなくて、後で入金しようと思ってるんです。",
+  "alternatives": [
+   "【住宅ローン】返済日に住宅ローンを支払いできない場合、どうすればいい...",
+   "住宅ローンの返済が遅れた場合はどうなりますか？"
+  ]
+ },
+ {
+  "faq_id": "51",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=51",
+  "faq_title": "【円仕組預金】ステップアップ定期預金は、元本保証の商品ですか。",
+  "stratum": "商品/ステップアップ定期預金（円仕組預金）",
+  "split": "tune",
+  "id": "amb-51",
+  "original_question": "ステップアップ定期預金って元本保証されるんですか？",
+  "question": "満期まで持ってたら元本って保証されるんですか？",
+  "situation": "円で預金を考えてるんです",
+  "alternatives": [
+   "【外貨仕組預金】外貨ステップアップ定期預金は、元本保証の商品ですか。"
+  ]
+ },
+ {
+  "faq_id": "1883",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1883",
+  "faq_title": "【住宅ローン】住宅ローン契約者本人が居住しない物件ですが、利用できま...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1883",
+  "original_question": "住宅ローンって、本人が住まない物件でも使えますか？",
+  "question": "どんな物件なら住宅ローン使えるんですか？",
+  "situation": "家族が住む予定の一般的な物件を購入しようと考えています",
+  "alternatives": [
+   "【住宅ローン】土地だけの購入ですが、住宅ローンは利用できますか。",
+   "【住宅ローン】住宅ローンの対象となる土地・物件の範囲を教えてください。",
+   "【住宅ローン】借地権付の物件ですが、取扱われていますか。"
+  ]
+ },
+ {
+  "faq_id": "2765",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2765",
+  "faq_title": "登録したau IDの登録解除方法を教えてください。",
+  "stratum": "各種手続き/その他",
+  "split": "tune",
+  "id": "amb-2765",
+  "original_question": "登録したau IDを削除したいんですけど、どうやるんですか？",
+  "question": "au IDの登録でエラーが出たらどうすればいいですか？",
+  "situation": "登録したau IDを削除したいんです",
+  "alternatives": [
+   "au IDの登録ができません。",
+   "口座開設時にau IDの登録でエラーが表示されます。"
+  ]
+ },
+ {
+  "faq_id": "156",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=156",
+  "faq_title": "【じぶんローン】専業主婦ですが、申込みできますか？",
+  "stratum": "商品/じぶんローン",
+  "split": "tune",
+  "id": "amb-156",
+  "original_question": "じぶんローンって専業主婦でも申し込めるんですか？",
+  "question": "収入があれば誰でも申し込めるんですか？",
+  "situation": "私は専業主婦なんですが、パートで少し収入があるんです。",
+  "alternatives": [
+   "【じぶんローン】パート・アルバイトでも申込みできますか？",
+   "【じぶんローン】学生でも申込みできますか？"
+  ]
+ },
+ {
+  "faq_id": "1566",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1566",
+  "faq_title": "【三菱UFJ eスマート証券】三菱UFJ eスマート証券口座の名義とauじぶん銀...",
+  "stratum": "商品/株式・投資信託",
+  "split": "tune",
+  "id": "amb-1566",
+  "original_question": "証券口座とこの銀行口座の名義が違うんですが、連携させることは可能ですか？",
+  "question": "名義が違う場合、連携できないんですか？",
+  "situation": "証券会社の口座とauじぶん銀行の口座の名義が異なっています。",
+  "alternatives": [
+   "【SBI証券】SBI証券口座との連携方法を教えてください。",
+   "【SBI証券】SBI証券口座の名義とauじぶん銀行口座の名義が違います。SBI..."
+  ]
+ },
+ {
+  "faq_id": "1405",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1405",
+  "faq_title": "AI外貨予測の「1時間後」「1営業日後」「5営業日後」とはなんですか。",
+  "stratum": "商品/外貨預金",
+  "split": "tune",
+  "id": "amb-1405",
+  "original_question": "AI外貨予測の営業日ってどうやって数えるんですか？",
+  "question": "AI外貨予測ってどういう機能なんですか？",
+  "situation": "AI外貨予測の具体的な内容や使い方を知りたいです。",
+  "alternatives": [
+   "AI外貨予測とはどのようなサービスですか？",
+   "AI外貨予測はどのように活用すればよいですか？"
+  ]
+ },
+ {
+  "faq_id": "2037",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2037",
+  "faq_title": "スマホ認証サービスが設定されているか確認する方法はありますか？",
+  "stratum": "サービス/セキュリティ",
+  "split": "tune",
+  "id": "amb-2037",
+  "original_question": "スマホ認証って今設定されてるのかどうか、どこで確認できますか？",
+  "question": "スマホ認証サービスの状態ってどこで見ればいいですか？",
+  "situation": "アプリを開いて、自分がスマホ認証サービスを設定済みなのか未設定なのか確認したいんです。",
+  "alternatives": [
+   "スマホ認証サービスで承認した取引の状況は確認できますか？",
+   "【スマホ認証サービス】申込みたいのですが。"
+  ]
+ },
+ {
+  "faq_id": "1884",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1884",
+  "faq_title": "【住宅ローン】本審査の承認金額より多い金額を借りたい場合はどのように...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1884",
+  "original_question": "住宅ローンの本審査で出た承認金額より多く借りたいんですけど、どうすればいいですか？",
+  "question": "承認された金額から変更したいんですけど、どうすればいいですか？",
+  "situation": "本審査で承認された金額より多い金額を借りたいんです。",
+  "alternatives": [
+   "【住宅ローン】本審査の途中で借入金額を変更できますか。",
+   "【住宅ローン】住宅を購入します。購入代金以上の金額で申込みできますか。"
+  ]
+ },
+ {
+  "faq_id": "85",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=85",
+  "faq_title": "【外貨預金】取引はどうすればできますか?",
+  "stratum": "商品/外貨預金",
+  "split": "tune",
+  "id": "amb-85",
+  "original_question": "外貨で預金したいんですけど、どうやって始めたらいいですか？",
+  "question": "外貨預金ってインターネットバンキングでできますか?",
+  "situation": "普通預金口座は持ってるんですけど、外貨預金を始めたいんです。",
+  "alternatives": [
+   "【外貨預金】外貨定期預金の申込方法を教えてください。"
+  ]
+ },
+ {
+  "faq_id": "1721",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1721",
+  "faq_title": "【住宅ローン】じぶんでんきの契約者と住宅ローンの契約者が別なのですが...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1721",
+  "original_question": "電気契約者と住宅ローン契約者が違うんですが、金利割引は受けられますか？",
+  "question": "金利引下げが適用されないのはどういう場合ですか？",
+  "situation": "じぶんでんきの契約者と住宅ローンの契約者が別の人なんです",
+  "alternatives": [
+   "【住宅ローン】「住宅ローン金利優遇割（モバイル・でんき・ネット・TV）..."
+  ]
+ },
+ {
+  "faq_id": "2760",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2760",
+  "faq_title": "運転免許証の暗証番号を設定していませんが、じぶん銀行アプリからの口座...",
+  "stratum": "口座開設/本人確認書類",
+  "split": "tune",
+  "id": "amb-2760",
+  "original_question": "免許証に暗証番号を設定していないんですが、アプリで口座開設できますか？",
+  "question": "免許証の暗証番号について何か問題があるんですが、どうしたらいいですか？",
+  "situation": "暗証番号を設定していなくて、アプリから口座開設できないんです。",
+  "alternatives": [
+   "【口座開設】開設後、じぶん銀行アプリは使用できますか？",
+   "【口座開設】運転免許証の暗証番号がわかりません。"
+  ]
+ },
+ {
+  "faq_id": "1145",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1145",
+  "faq_title": "【住宅ローン】融資実行の際の振込の控えはどこでもらえますか。",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1145",
+  "original_question": "融資実行時の振込の控えってどこで確認できますか？",
+  "question": "振込の履歴ってインターネットバンキングで見られるんですか？",
+  "situation": "住宅ローンの融資実行時の振込の控えが必要なんです",
+  "alternatives": [
+   "振込みした資金の状況は、どこで確認できますか？",
+   "予約した振込の内容や振込の実施状況はどこで確認できますか？"
+  ]
+ },
+ {
+  "faq_id": "2862",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2862",
+  "faq_title": "口座が解約されているか確認したいです。",
+  "stratum": "商品/円預金",
+  "split": "tune",
+  "id": "amb-2862",
+  "original_question": "解約した口座かどうか、自分で確認できますか？",
+  "question": "解約の手続きってどうやるんですか？",
+  "situation": "解約手続きが完了したか確認したいんです。",
+  "alternatives": [
+   "過去に口座を解約したことがあっても、口座開設の申込みはできますか？",
+   "現在の氏名が登録時の氏名と異なりますが、口座解約はできますか？"
+  ]
+ },
+ {
+  "faq_id": "1326",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1326",
+  "faq_title": "【じぶんプラス】サービスを受けるには、事前に手続きは必要ですか？",
+  "stratum": "じぶんプラス/その他",
+  "split": "tune",
+  "id": "amb-1326",
+  "original_question": "じぶんプラスって何か特別な申し込みが必要ですか？",
+  "question": "じぶんプラスを使うにはどうすればいいですか？",
+  "situation": "auじぶん銀行の口座は既に持ってるんです",
+  "alternatives": [
+   "【じぶんプラス】じぶんプラスとは何ですか？"
+  ]
+ },
+ {
+  "faq_id": "1052",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1052",
+  "faq_title": "【住宅ローン】銀行に行かなくても住宅ローンは借りられますか。",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1052",
+  "original_question": "住宅ローンって銀行に行かなくても申し込めるんですか？",
+  "question": "オンラインで全部手続きできますか？",
+  "situation": "銀行に行かずに住宅ローンを申し込みたいんです",
+  "alternatives": [
+   "【住宅ローン】書面での申込みはできますか。"
+  ]
+ },
+ {
+  "faq_id": "1391",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1391",
+  "faq_title": "他の人にQRコードを盗み見された場合、どうしたらいいですか",
+  "stratum": "サービス/スマホATM",
+  "split": "tune",
+  "id": "amb-1391",
+  "original_question": "ATMでQRコード盗み見されちゃったんですけど、大丈夫ですか？",
+  "question": "QRコードが使えないときはどうしたらいいですか？",
+  "situation": "ATMでQRコードを読み込もうとしたときに、うまくいかなくなってしまったんです。",
+  "alternatives": [
+   "ATM画面のQRコードが読取れません。どうすればよいですか？",
+   "QRコード読取り時にカメラが起動しません。どうしたらよいですか？"
+  ]
+ },
+ {
+  "faq_id": "2799",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2799",
+  "faq_title": "【SBI証券】入金、出金の方法を教えてください。",
+  "stratum": "商品/株式・投資信託",
+  "split": "tune",
+  "id": "amb-2799",
+  "original_question": "SBI証券に資金を移したいんですけど、どうやって入金するんですか？",
+  "question": "auじぶん銀行からSBI証券へお金を移すにはどうしたらいいですか？",
+  "situation": "auじぶん銀行の口座を持っていて、SBI証券で投資を始めたいんです。",
+  "alternatives": [
+   "【SBI証券】証券会社の口座に振込むにはどうすればよいですか？",
+   "【SBI証券】SBI証券口座との連携方法を教えてください。"
+  ]
+ },
+ {
+  "faq_id": "1040",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1040",
+  "faq_title": "定額自動入金サービスの入金日を確認したいです。",
+  "stratum": "サービス/定額自動入金",
+  "split": "tune",
+  "id": "amb-1040",
+  "original_question": "定額自動入金のお金がいつ入ってくるのか知りたいんですけど、どこで確認できますか？",
+  "question": "登録した内容ってどうやって見るんですか？",
+  "situation": "定額自動入金サービスに登録済みで、今の設定内容を確認したいです",
+  "alternatives": [
+   "【定額自動入金】申込みしました。引落としはいつからですか。",
+   "【定額自動入金】申込方法を教えてください。"
+  ]
+ },
+ {
+  "faq_id": "1455",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1455",
+  "faq_title": "【外貨受取サービス】海外の金融機関からの送金は受取り可能ですか？",
+  "stratum": "サービス/外貨受取サービス",
+  "split": "tune",
+  "id": "amb-1455",
+  "original_question": "海外にいる友人から外貨で送金してもらうことってできますか？",
+  "question": "海外からの送金って受け取れますか？",
+  "situation": "外貨受取サービスを使って、海外の金融機関から送金を受け取りたいんです。",
+  "alternatives": [
+   "【法人：全般】海外への送金、海外からの送金の受取はできますか？",
+   "【振込】海外の金融機関へ送金はできますか？"
+  ]
+ },
+ {
+  "faq_id": "2052",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2052",
+  "faq_title": "【住宅ローン】ペアローンで申込みます。住宅ローンを含む借入金額がペア...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-2052",
+  "original_question": "住宅ローンをペアで組むときに健康診断書って必要になるんですか？",
+  "question": "健康診断の結果を提出する必要があるのはいつですか？",
+  "situation": "ペアローンで住宅ローンを申し込もうとしていて、団体信用生命保険の加入を検討しています。",
+  "alternatives": [
+   "【住宅ローン】ペアローン連生団体信用生命保険の告知には健康診断結果証...",
+   "【住宅ローン】ペアローン連生団体信用生命保険と単独の団体信用生命保険...",
+   "【住宅ローン】ペアローン連生団体信用生命保険と単独の団体信用生命保険..."
+  ]
+ },
+ {
+  "faq_id": "1318",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1318",
+  "faq_title": "【じぶんプラス】ATM出金手数料無料などの優遇は、いつから受けられますか？",
+  "stratum": "じぶんプラス/手数料無料特典",
+  "split": "tune",
+  "id": "amb-1318",
+  "original_question": "じぶんプラスの手数料無料とかの特典っていつから使えるんですか？",
+  "question": "手数料が無料になるのっていつからですか？",
+  "situation": "じぶんプラスに申し込んだばかりで、いつから優遇が始まるのか知りたいです",
+  "alternatives": [
+   "手数料が無料になるサービスはありますか？",
+   "じぶんプラスの手数料無料回数の適用に時間帯や金額の制限はありますか？"
+  ]
+ },
+ {
+  "faq_id": "2859",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2859",
+  "faq_title": "【デビュー応援普通預金】口座振替が合計1万円未満の月があった場合、翌...",
+  "stratum": "キャンペーン/デビュー応援普通預金",
+  "split": "tune",
+  "id": "amb-2859",
+  "original_question": "デビュー応援普通預金のキャンペーンで、ある月だけ条件に満たなかったらどうなりますか？",
+  "question": "特典っていつごろもらえるんですか？",
+  "situation": "口座振替で条件を達成した月の特典がいつ入金されるのか知りたいです",
+  "alternatives": [
+   "【デビュー応援普通預金】特典はいくらもらえますか？",
+   "【デビュー応援普通預金】特典はいつ入金されますか？"
+  ]
+ },
+ {
+  "faq_id": "2738",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2738",
+  "faq_title": "じぶん銀行アプリ以外から口座開設を申込中ですが、アプリからの申込みに...",
+  "stratum": "口座開設/キャッシュカード発行までのよくあるご質問",
+  "split": "tune",
+  "id": "amb-2738",
+  "original_question": "ウェブから口座開設を申し込んでるんですけど、アプリからやり直したいんです。",
+  "question": "申込みをキャンセルしたいんですけど、どうすればいいですか？",
+  "situation": "ウェブやau PAY アプリから口座開設を申し込んだんですが、アプリからの申込みに変更したいんです",
+  "alternatives": [
+   "じぶん銀行アプリから申込んだ口座開設申込の受付状況はどこで確認できま...",
+   "過去に口座を解約したことがあっても、口座開設の申込みはできますか？"
+  ]
+ },
+ {
+  "faq_id": "194",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=194",
+  "faq_title": "【じぶんローン】明細に1,000円未満の金額が記載されていますが、これは...",
+  "stratum": "商品/じぶんローン",
+  "split": "tune",
+  "id": "amb-194",
+  "original_question": "じぶんローンの明細に1000円未満の金額が載ってるんですけど、これなんですか？",
+  "question": "限度額って変わることあるんですか？",
+  "situation": "じぶんローンを利用していて、限度額がどう決まるのか知りたいんです",
+  "alternatives": [
+   "【じぶんローン】ご利用限度額が減額されることはあるのですか？",
+   "【じぶんローン】いくら借りられますか？"
+  ]
+ },
+ {
+  "faq_id": "4",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=4",
+  "faq_title": "未成年の子どもの口座を開設できますか？",
+  "stratum": "口座開設/口座開設の条件",
+  "split": "tune",
+  "id": "amb-4",
+  "original_question": "子どもの名義で銀行口座を作りたいんですけど、何歳からできますか？",
+  "question": "子どもの口座開設って何が必要ですか？",
+  "situation": "15歳未満の子どもの口座を開設したいんです",
+  "alternatives": [
+   "【15歳未満のお子さまの口座】子どもの口座を開設できますか？",
+   "【15歳未満のお子さまの口座】子どもの口座開設申込みから口座利用開始ま..."
+  ]
+ },
+ {
+  "faq_id": "1028",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1028",
+  "faq_title": "【定額自動入金】申込方法を教えてください。",
+  "stratum": "サービス/定額自動入金",
+  "split": "tune",
+  "id": "amb-1028",
+  "original_question": "定額自動入金って、どうやって申し込むんですか？",
+  "question": "どうやって始めるんですか？",
+  "situation": "定額自動入金のサービスを利用したいと考えています。",
+  "alternatives": [
+   "【定額自動入金】申込みしたいです。同じ口座で引落日、金額を変えて複数...",
+   "【定額自動入金】利用には手数料がかかりますか。"
+  ]
+ },
+ {
+  "faq_id": "2710",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2710",
+  "faq_title": "暗証番号を忘れてログインパスワードの登録ができません。",
+  "stratum": "ログインでお困りの方へ/はじめてログインする場合",
+  "split": "tune",
+  "id": "amb-2710",
+  "original_question": "暗証番号を忘れちゃって、ログインできなくなったんですけど…",
+  "question": "携帯電話番号が変わってるんですけど、どうすればいいですか？",
+  "situation": "暗証番号を忘れてて、口座開設時の携帯電話番号から変わっちゃってるんです。",
+  "alternatives": [
+   "暗証番号とログインパスワードをどちらも忘れました。",
+   "暗証番号を忘れました。"
+  ]
+ },
+ {
+  "faq_id": "1113",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1113",
+  "faq_title": "【住宅ローン】ペアローンで住宅ローンを組んでいます。auじぶん銀行に借...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1113",
+  "original_question": "夫婦で住宅ローンを組んでるんですが、auじぶん銀行に借り換えできますか？",
+  "question": "auじぶん銀行に借り換えするときに対応してもらえますか？",
+  "situation": "ペアローンで住宅ローンを組んでるんです",
+  "alternatives": [
+   "【住宅ローン】他の金融機関で住宅ローンを借りています。auじぶん銀行の...",
+   "【住宅ローン】他の金融機関で住宅ローンを借りています。当時よりも不動..."
+  ]
+ },
+ {
+  "faq_id": "1569",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1569",
+  "faq_title": "【三菱UFJ eスマート証券】入金、出金の方法を教えてください。",
+  "stratum": "商品/株式・投資信託",
+  "split": "tune",
+  "id": "amb-1569",
+  "original_question": "証券口座にお金を入金・出金するにはどうすればいいですか？",
+  "question": "銀行口座とのやり取りってどうやるんですか？",
+  "situation": "三菱UFJ eスマート証券の口座を使ってるんです",
+  "alternatives": [
+   "【SBI証券】証券会社の口座に振込むにはどうすればよいですか？",
+   "【SBI証券】入金、出金の方法を教えてください。"
+  ]
+ },
+ {
+  "faq_id": "2651",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2651",
+  "faq_title": "【住宅ローン】ペアローン連生団体信用生命保険は、ペア相手が完済したと...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-2651",
+  "original_question": "ペアローンの保険で、相手が完済したらどうなるんですか？",
+  "question": "保険の保障ってどうなるんですか？",
+  "situation": "ペア相手のローンが完済になった場合、自分の保険がどう変わるのか知りたいです",
+  "alternatives": [
+   "【住宅ローン】既にペアローンを、ペア相手とそれぞれ単独の団体信用生命...",
+   "【住宅ローン】審査の途中で、ペアローンに変更できますか。"
+  ]
+ },
+ {
+  "faq_id": "127",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=127",
+  "faq_title": "【外貨仕組預金】外貨ステップアップ定期預金の申込みキャンセルはできま...",
+  "stratum": "商品/外貨ステップアップ定期預金（外貨仕組預金）",
+  "split": "tune",
+  "id": "amb-127",
+  "original_question": "外貨の定期預金を申し込んだんですが、キャンセルできますか？",
+  "question": "募集期間中に申し込みをキャンセルすることはできますか？",
+  "situation": "外貨ステップアップ定期預金に申し込んだんですけど、やっぱり取りやめたいんです。",
+  "alternatives": [
+   "【円仕組預金】プレミアム金利円定期預金の申込みキャンセルはできますか。",
+   "【円仕組預金】ステップアップ定期預金の申込みキャンセルはできますか。"
+  ]
+ },
+ {
+  "faq_id": "821",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=821",
+  "faq_title": "キャンペーンへのエントリー取消しはできますか？",
+  "stratum": "キャンペーン/キャンペーンエントリーについて",
+  "split": "tune",
+  "id": "amb-821",
+  "original_question": "エントリーしたキャンペーンをやめたいんですけど、どうやって取り消すんですか？",
+  "question": "キャンペーンの操作ってどこでやるんですか？",
+  "situation": "エントリーを取り消したいので、その操作がどこにあるか知りたいです。",
+  "alternatives": [
+   "エントリーしたキャンペーンはどこから確認できますか？"
+  ]
+ },
+ {
+  "faq_id": "1948",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1948",
+  "faq_title": "【住宅ローン】単身者でも申込みできますか。",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1948",
+  "original_question": "結婚してないんですけど、住宅ローンって申し込めるんですか？",
+  "question": "条件を満たしていなくても申込みできますか？",
+  "situation": "私は単身者なのですが、住宅ローンの申し込みに必要な条件があるか知りたいです。",
+  "alternatives": [
+   "【住宅ローン】単身赴任中でも住宅ローンは組めますか。",
+   "【住宅ローン】夫婦でそれぞれが住宅ローンを申込むことはできますか。"
+  ]
+ },
+ {
+  "faq_id": "1117",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1117",
+  "faq_title": "【住宅ローン】借り換えの場合、すでに加入している火災保険も解約の必要...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1117",
+  "original_question": "住宅ローン借り換えるとき、今入ってる火災保険は解約しないといけないですか？",
+  "question": "保険に加入する必要があるんですか？",
+  "situation": "借り換えするときに、今入ってる火災保険をどうするか知りたいんです",
+  "alternatives": [
+   "【住宅ローン】地震保険に加入する必要はありますか。"
+  ]
+ },
+ {
+  "faq_id": "2093",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2093",
+  "faq_title": "auIDの登録名義を確認する方法を教えてください。",
+  "stratum": "キャンペーン/カードローンポイントプログラム",
+  "split": "tune",
+  "id": "amb-2093",
+  "original_question": "auIDの登録名義がなんになってるか確認したいんですが。",
+  "question": "au IDの名義ってどこで確認できますか？",
+  "situation": "au IDを登録したときの名義がちゃんと合ってるか確認したいんです",
+  "alternatives": [
+   "au IDの登録ができません。",
+   "【じぶんローン】au IDの登録状況はどこで確認できますか？"
+  ]
+ },
+ {
+  "faq_id": "1178",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1178",
+  "faq_title": "【住宅ローン】住宅ローンマイページのパスワードとauじぶん銀行のログイ...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1178",
+  "original_question": "住宅ローンマイページのパスワード忘れちゃったんですが、どうしたらいいですか？",
+  "question": "パスワードを忘れた場合、どうすればいいですか？",
+  "situation": "住宅ローンマイページのパスワードを忘れてしまったんです",
+  "alternatives": [
+   "【住宅ローン】ロックがかかりマイページにログインできません。どのよう...",
+   "【住宅ローン】マイページIDがわかりません。忘れてしまいました。",
+   "ログインパスワードを忘れました。再設定の方法を教えてください。"
+  ]
+ },
+ {
+  "faq_id": "2046",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2046",
+  "faq_title": "【住宅ローン】審査の途中で、ペアローンに変更できますか。",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-2046",
+  "original_question": "住宅ローンの審査中にペアローンに変更することってできますか？",
+  "question": "審査中に申し込み内容を変更したいんですが、どうすればいいですか？",
+  "situation": "ペアローンに変更したいんです",
+  "alternatives": [
+   "【住宅ローン】本審査の途中で借入金額を変更できますか。",
+   "【住宅ローン】仮審査の申込内容を変更したいのですが、どうすればよいで..."
+  ]
+ },
+ {
+  "faq_id": "2552",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2552",
+  "faq_title": "キャッシュカードの再発行手続き後にログインできなくなりました。なぜで...",
+  "stratum": "ログインでお困りの方へ/ログインしたことがある場合",
+  "split": "tune",
+  "id": "amb-2552",
+  "original_question": "カードを再発行したらアプリにログインできなくなったんですが…",
+  "question": "カード再発行後、アプリにログインするにはどうすればいいですか？",
+  "situation": "紛失によってキャッシュカードを再発行したんです",
+  "alternatives": [
+   "誤ってアプリを削除してしまった場合どうすればいいですか？",
+   "紛失でキャッシュカードを再発行後、じぶん銀行アプリを設定する方法を教..."
+  ]
+ },
+ {
+  "faq_id": "1502",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1502",
+  "faq_title": "【AI外貨自動積立】プッシュ通知を受取るためには、どうしたらいいですか？",
+  "stratum": "商品/外貨預金",
+  "split": "tune",
+  "id": "amb-1502",
+  "original_question": "AI外貨自動積立の通知を受け取りたいんですけど、どうやるんですか？",
+  "question": "アプリからアラート通知をオンにするには、どうやるんですか？",
+  "situation": "AI外貨自動積立とAI外貨予測の両方を使っているんです",
+  "alternatives": [
+   "【AI外貨自動積立】AIが積立日と判断した際は購入前に通知がありますか？",
+   "AI外貨予測でのプッシュ通知を受取るためには、どうしたらいいですか？"
+  ]
+ },
+ {
+  "faq_id": "2445",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2445",
+  "faq_title": "【住宅ローン】住宅取得資金に係る借入金の年末残高等証明書は、「QRコー...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-2445",
+  "original_question": "住宅ローンの年末残高証明書ってQRコード付で出ますか？",
+  "question": "年末残高等証明書ってどうやって使うんですか？",
+  "situation": "QRコード付じゃない証明書でも税務署に認められるのか確認したいです",
+  "alternatives": [
+   "【住宅ローン】住宅取得資金に係る借入金の年末残高等証明書が届きました...",
+   "【住宅ローン】住宅取得資金に係る借入金の年末残高等証明書は、「電子的..."
+  ]
+ },
+ {
+  "faq_id": "1260",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1260",
+  "faq_title": "【じぶん銀行totoアプリ】Androidユーザーですが、どこからダウンロード...",
+  "stratum": "くじ・公営競技/じぶん銀行totoアプリについて",
+  "split": "tune",
+  "id": "amb-1260",
+  "original_question": "じぶん銀行totoアプリってAndroidでダウンロードできますか？",
+  "question": "アプリってどこからダウンロードできるんですか？",
+  "situation": "AndroidとiPhoneのどちらのデバイスを使っているのか、じぶん銀行アプリとtotoアプリのどちらをダウンロードしたいのか決まっていない。",
+  "alternatives": [
+   "【じぶん銀行totoアプリ】じぶん銀行アプリとtotoアプリはどう違うのです...",
+   "じぶん銀行アプリのダウンロード方法、アップデート方法を教えてください。"
+  ]
+ },
+ {
+  "faq_id": "858",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=858",
+  "faq_title": "【円仕組預金】スイッチ円定期預金の利息はいつ、どのような形で入金され...",
+  "stratum": "商品/スイッチ円定期預金（円仕組預金）",
+  "split": "tune",
+  "id": "amb-858",
+  "original_question": "スイッチ円定期預金の利息って、満期にどうやって受け取るんですか？",
+  "question": "利息にはどんな税金がかかるんですか？",
+  "situation": "満期を迎えるので、受け取る利息にかかる税金について知りたいです。",
+  "alternatives": [
+   "【円仕組預金】スイッチ円定期預金の満期の取扱方法について教えてくださ...",
+   "【円仕組預金】スイッチ円定期預金には、どのような税金がかかりますか。"
+  ]
+ },
+ {
+  "faq_id": "601",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=601",
+  "faq_title": "残高証明書は発行できますか？",
+  "stratum": "各種手続き/その他",
+  "split": "tune",
+  "id": "amb-601",
+  "original_question": "残高証明書ってもらえますか？",
+  "question": "手数料はいくらかかりますか？",
+  "situation": "相続手続きが完了した後の口座から、残高証明書を発行してもらいたいんです",
+  "alternatives": [
+   "【相続（残高証明書）】相続預金の残高証明書や取引明細表を発行したいで...",
+   "【相続（残高証明書）】相続手続き完了後に、残高証明書や取引明細表を発..."
+  ]
+ },
+ {
+  "faq_id": "2296",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2296",
+  "faq_title": "【法人：パソコンサービス：振込振替】振込みの操作はまとめて行うことが...",
+  "stratum": "法人サービス/パソコンサービス",
+  "split": "tune",
+  "id": "amb-2296",
+  "original_question": "複数の振込先に一度に振込みたいんですけど、まとめてできますか？",
+  "question": "振込先の情報って後から変更できますか？",
+  "situation": "法人向けのパソコンサービスで振込をしているんです",
+  "alternatives": [
+   "【住宅ローン】複数の振込先を登録したいのですが、どうすればよいですか？",
+   "同じ振込先へ再度振込をすることはできますか。"
+  ]
+ },
+ {
+  "faq_id": "288",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=288",
+  "faq_title": "【じぶん銀行FX】じぶん銀行FX口座の解約をしたいのですが、どのような手...",
+  "stratum": "商品/じぶん銀行FX",
+  "split": "tune",
+  "id": "amb-288",
+  "original_question": "FX口座を辞めたいんですけど、どうすればいいですか？",
+  "question": "口座を解約したいんですけど、どうすればいいですか？",
+  "situation": "じぶん銀行FXの口座を持っていて、解約の手続き方法を知りたいです",
+  "alternatives": [
+   "【じぶん銀行FX】FX口座を持っています。住所変更の手続きを教えてくださ...",
+   "【法人：ポータルサイト】法人向けの普通預金口座を解約する方法を教えて..."
+  ]
+ },
+ {
+  "faq_id": "1055",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1055",
+  "faq_title": "【住宅ローン】仮審査や本審査の結果はいつまで有効ですか？",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1055",
+  "original_question": "住宅ローンの審査に通ったんですけど、この承認ってどのくらい有効なんですか？",
+  "question": "審査に通ったんですけど、次はいつまでに進めればいいですか？",
+  "situation": "仮審査と本審査の両方で承認をもらっているので、それぞれの有効期限が知りたい",
+  "alternatives": [
+   "【住宅ローン】本審査の承認がおりました。今後の手続きについて教えてく...",
+   "【住宅ローン】審査の結果、条件がついています。どうしたらいいですか。"
+  ]
+ },
+ {
+  "faq_id": "1238",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1238",
+  "faq_title": "【じぶん銀行toto】BIG予約購入とは何ですか？",
+  "stratum": "くじ・公営競技/スポーツくじの購入について",
+  "split": "tune",
+  "id": "amb-1238",
+  "original_question": "BIG予約購入ってどんなサービスなんですか？",
+  "question": "予約購入の設定ってどうやるんですか？",
+  "situation": "予約購入がどういうサービスか知りたいです。",
+  "alternatives": [
+   "【じぶん銀行toto】BIG予約購入を設定したのにくじが購入されていません。",
+   "【じぶん銀行toto】BIG予約購入を一度の手続きで自動的に継続したいので..."
+  ]
+ },
+ {
+  "faq_id": "245",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=245",
+  "faq_title": "【キャッシュワン】毎月の約定返済日に返済が遅れてしまったらどうなりま...",
+  "stratum": "商品/キャッシュワン",
+  "split": "tune",
+  "id": "amb-245",
+  "original_question": "キャッシュワンの返済期日に遅れちゃったら、どうなるんですか？",
+  "question": "返済期日について何か問題が起きた時はどうすればいいですか？",
+  "situation": "返済が遅れてしまって、次の返済期日がどうなるのか確認したいんです",
+  "alternatives": [
+   "【キャッシュワン】期日指定返済の場合、何日に入金しても次回の返済期日...",
+   "【キャッシュワン】期日指定返済の返済期日が土曜・日曜・祝休日の場合は...",
+   "【キャッシュワン】返済期日を事前に電話かメールで教えてもらうことはで..."
+  ]
+ },
+ {
+  "faq_id": "1648",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1648",
+  "faq_title": "【じぶん銀行スマホデビット】スマートフォンが盗難にあい、退会したため...",
+  "stratum": "サービス/じぶん銀行スマホデビット",
+  "split": "tune",
+  "id": "amb-1648",
+  "original_question": "スマホデビットのスマートフォンを盗まれちゃったんですが、どうすればいい？",
+  "question": "スマホをなくした場合、あらためて申し込み直す必要がありますか？",
+  "situation": "スマートフォンが盗難にあって、サービスを退会してしまったんです",
+  "alternatives": [
+   "スマートフォンを紛失したのですが、どうすればいいですか？",
+   "スマートフォンの買いかえ・故障・紛失・盗難の場合に、楽天Edyはどうな..."
+  ]
+ },
+ {
+  "faq_id": "1049",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1049",
+  "faq_title": "【住宅ローン】どこから書類のアップロードができますか。",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1049",
+  "original_question": "住宅ローンの書類ってどこにアップロードすればいいんですか？",
+  "question": "書類を送ってから、ちゃんと受け取ってもらえたか知りたいんですけど。",
+  "situation": "住宅ローンの審査に必要な書類をアップロードで提出しました。",
+  "alternatives": [
+   "【住宅ローン】何の書類をアップロードしたか確認できますか。",
+   "【住宅ローン】必要書類の提出にあたり、アップロードと郵送を併用しても..."
+  ]
+ },
+ {
+  "faq_id": "1723",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1723",
+  "faq_title": "【住宅ローン】じぶんでんきの申込みを検討するためには、どこを見れば分...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1723",
+  "original_question": "じぶんでんきの申込みを考えてるんですけど、詳しい内容はどこで見られます？",
+  "question": "どこから確認できますか？",
+  "situation": "じぶんでんきの申込みについて詳しく知りたいです",
+  "alternatives": [
+   "過去の振込明細を確認する方法はありますか？"
+  ]
+ },
+ {
+  "faq_id": "2507",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2507",
+  "faq_title": "【15歳未満のお子さまの口座】携帯電話番号を持っていない子どもの口座開...",
+  "stratum": "口座開設/15歳未満の口座開設",
+  "split": "tune",
+  "id": "amb-2507",
+  "original_question": "子どもに携帯がないんですけど、親の番号で口座を作ることってできますか？",
+  "question": "子どもの口座開設って、親の番号で登録できるんですか？",
+  "situation": "15歳未満の子どもが携帯電話番号を持っていません。",
+  "alternatives": [
+   "【15歳未満のお子さまの口座】子どもが携帯電話番号を保有した場合に必要...",
+   "【15歳未満のお子さまの口座】親と子どもの口座開設を一度で申込みできま...",
+   "【15歳未満のお子さまの口座】子どもの口座を開設できますか？"
+  ]
+ },
+ {
+  "faq_id": "1377",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1377",
+  "faq_title": "ATM利用回数は、スマホATMとキャッシュカードで、どのような扱いになりま...",
+  "stratum": "サービス/スマホATM",
+  "split": "tune",
+  "id": "amb-1377",
+  "original_question": "スマホATMとカードでATMを使った場合、手数料の無料回数ってどうなるんですか？",
+  "question": "手数料って無料になることもあるんですか？",
+  "situation": "スマホATMとキャッシュカードの両方を使っているので、手数料がどうなるのか知りたいです",
+  "alternatives": [
+   "スマホATMの利用手数料はいくらですか？",
+   "手数料が無料になるサービスはありますか？",
+   "ATMの利用手数料はいくらですか？"
+  ]
+ },
+ {
+  "faq_id": "395",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=395",
+  "faq_title": "毎月同日に同じ金額の振込みを自動で行うサービスはありますか？",
+  "stratum": "サービス/振込",
+  "split": "tune",
+  "id": "amb-395",
+  "original_question": "毎月同じ日に同じ金額を自動で振り込むことってできますか？",
+  "question": "毎月自動で同じ額を送ったり積み立てたりできますか？",
+  "situation": "振込ではなく、別の方法で毎月同じ金額を自動で処理したいと考えています",
+  "alternatives": [
+   "【外貨預金】毎月同じ額を外貨預金に積立てることはできますか?",
+   "【定額自動入金】申込みしたいです。同じ口座で引落日、金額を変えて複数..."
+  ]
+ },
+ {
+  "faq_id": "2428",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2428",
+  "faq_title": "UQやpovoを利用している場合、auマネ活 金利優遇の特典は受けられますか？",
+  "stratum": "キャンペーン/auマネ活",
+  "split": "tune",
+  "id": "amb-2428",
+  "original_question": "UQモバイル使ってるんですけど、金利優遇の特典って受けられますか？",
+  "question": "金利優遇の特典の対象になるには、どんな条件が必要ですか？",
+  "situation": "UQやpovoを使ってるんですけど、金利優遇が受けられるかどうか知りたいんです。",
+  "alternatives": [
+   "auマネ活 金利優遇の特典が思っていたよりも少なかったのですが、なぜで...",
+   "auユーザーではない場合、auマネ活 金利優遇の特典は受けられますか？"
+  ]
+ },
+ {
+  "faq_id": "1935",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1935",
+  "faq_title": "【住宅ローン】auモバイル優遇割は、ミックスの場合、どうなりますか？",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1935",
+  "original_question": "住宅ローンを2本に分けて借りる場合、au携帯の割引はどっちにも使えますか？",
+  "question": "複数の契約を組む場合、割引は全部に適用されますか？",
+  "situation": "ミックスで住宅ローンを組もうと考えてるんです",
+  "alternatives": [
+   "【住宅ローン】じぶんでんきは、ペアローンでそれぞれが申込むことができ...",
+   "【住宅ローン】ペアローンを利用しています。住宅ローン控除はそれぞれ申..."
+  ]
+ },
+ {
+  "faq_id": "2499",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2499",
+  "faq_title": "解約した口座の取引明細書を発行できますか？",
+  "stratum": "各種手続き/その他",
+  "split": "tune",
+  "id": "amb-2499",
+  "original_question": "口座を解約した後でも、過去の取引明細書をもらえますか？",
+  "question": "昔の取引の記録ってどこで確認できますか？",
+  "situation": "解約した口座の明細書が必要なんです",
+  "alternatives": [
+   "【口座振替プログラム】過去に口座振替の履歴があるか確認できますか？"
+  ]
+ },
+ {
+  "faq_id": "111",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=111",
+  "faq_title": "外貨定期預金が満期になったときはどのように払戻しされますか？",
+  "stratum": "商品/外貨預金",
+  "split": "tune",
+  "id": "amb-111",
+  "original_question": "外貨定期預金が満期になったら、どうなるんですか？",
+  "question": "満期になったときって、どこにお金が戻ってくるんですか？",
+  "situation": "満期時の取扱いが自動払戻し型に設定されています",
+  "alternatives": [
+   "外貨定期預金は満期になると、円でもどってきますか？"
+  ]
+ },
+ {
+  "faq_id": "2618",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2618",
+  "faq_title": "【普通預金連動型 住宅ローン（変動金利）利息キャッシュバックキャンペ...",
+  "stratum": "キャンペーン/普通預金連動型",
+  "split": "tune",
+  "id": "amb-2618",
+  "original_question": "住宅ローンの利息キャッシュバックキャンペーンってまだやってるんですか？",
+  "question": "エントリーはいつまでにしないといけないんですか？",
+  "situation": "住宅ローンを契約したので、キャッシュバックの手続きについて知りたいです",
+  "alternatives": [
+   "【普通預金連動型 住宅ローン（変動金利）利息キャッシュバックキャンペ...",
+   "【普通預金連動型 住宅ローン利息キャッシュバックプログラム】キャッシ..."
+  ]
+ },
+ {
+  "faq_id": "2165",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2165",
+  "faq_title": "「povo2.0」「ahamo」「LINEMO」への契約変更を検討しています。auじぶん...",
+  "stratum": "サービス/povo",
+  "split": "tune",
+  "id": "amb-2165",
+  "original_question": "携帯をpovoに変えようと思ってるんですが、じぶん銀行に何か影響ありますか？",
+  "question": "契約変更や機種変更のときに、何か手続きって必要ですか？",
+  "situation": "povo2.0への乗り換えを検討していて、スマートフォンの機種変更も考えています",
+  "alternatives": [
+   "「povo2.0」を契約すると、auユーザーと同様にauじぶん銀行の特典が受け...",
+   "機種変更する前に注意する点はありますか。"
+  ]
+ },
+ {
+  "faq_id": "2137",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2137",
+  "faq_title": "口座開設日は、口座開設の申込日を指しますか？",
+  "stratum": "キャンペーン/セットで使ってPontaポイント合計最大2倍！",
+  "split": "tune",
+  "id": "amb-2137",
+  "original_question": "口座開設日っていつのことを指すんですか？",
+  "question": "申込日と開設日って違うんですか？",
+  "situation": "口座開設の手続きをしていて、申込日がいつなのか確認したいです",
+  "alternatives": [
+   "現在利用している口座の開設日はどのように確認できますか？",
+   "【口座開設＆ご入金キャンペーン】口座開設申込日を確認する方法はありま..."
+  ]
+ },
+ {
+  "faq_id": "2203",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2203",
+  "faq_title": "キャッシュカードを再発行する方法を教えてください。",
+  "stratum": "各種手続き/キャッシュカードのトラブル",
+  "split": "tune",
+  "id": "amb-2203",
+  "original_question": "カードが壊れちゃったんですけど、新しいカード作り直すにはどうすればいいですか？",
+  "question": "カード再発行する時に手数料かかりますか？",
+  "situation": "カードが破損してしまったんです",
+  "alternatives": [
+   "【じぶんローン】ローンカードを破損したのですが、どうすればいいですか？",
+   "キャッシュカードを紛失した場合に必要な手続きを教えてください。",
+   "キャッシュカードを紛失した場合に必要な手続きを教えてください。"
+  ]
+ },
+ {
+  "faq_id": "2575",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2575",
+  "faq_title": "円外貨セット定期はいくらから預入れできますか。",
+  "stratum": "商品/円外貨セット定期",
+  "split": "tune",
+  "id": "amb-2575",
+  "original_question": "円外貨セット定期に預けたいんですが、最低いくらから始められますか？",
+  "question": "円外貨セット定期って、どうやって始めるんですか？",
+  "situation": "円外貨セット定期に興味があるんですが、申し込み方法とか必要なことを知りたいです",
+  "alternatives": [
+   "円外貨セット定期は外貨普通預金から申込みすることができますか？",
+   "円外貨セット定期の申込方法について教えてください。"
+  ]
+ },
+ {
+  "faq_id": "517",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=517",
+  "faq_title": "スマートフォンでauじぶん銀行のサービスが利用できる環境を教えてくださ...",
+  "stratum": "アプリ・取引ツール/インターネットバンキング",
+  "split": "tune",
+  "id": "amb-517",
+  "original_question": "今使ってるスマホでauじぶん銀行のアプリって使えるか知りたいです。",
+  "question": "スマートフォンで使えるようになってるか確認したいんですけど？",
+  "situation": "動作確認済み環境を確認したいです",
+  "alternatives": [
+   "スマートフォンでauじぶん銀行を利用できますか？",
+   "じぶん銀行決済は、スマートフォンでも利用できますか？",
+   "【じぶん銀行アプリ】スマートフォンならどの機種でも利用できますか？"
+  ]
+ },
+ {
+  "faq_id": "1934",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1934",
+  "faq_title": "【住宅ローン】auを解約しました。将来、またauを契約したら、auモバイル...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1934",
+  "original_question": "auを一度解約したんですが、また契約したら住宅ローンの割引は受けられますか？",
+  "question": "解約後に再契約したら、金利引下げってまた受けられますか？",
+  "situation": "auを解約したんですが、将来的に再契約する予定があるので、その時の対応を知りたいです",
+  "alternatives": [
+   "【住宅ローン】J:COM NET/J:COM TVを解約しました。将来、またJ:COM NET/..."
+  ]
+ },
+ {
+  "faq_id": "2244",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2244",
+  "faq_title": "【法人：ポータルサイト】取引担当者の離職・部署異動などによりポータル...",
+  "stratum": "法人サービス/ポータルサイト",
+  "split": "tune",
+  "id": "amb-2244",
+  "original_question": "うちの会社の担当者が異動になったので、ポータルサイトの登録を変更したいです。",
+  "question": "ポータルサイトで何か変更するときって、どうやって手続きするんですか？",
+  "situation": "取引担当者が異動になったので、担当者の変更手続きをしたいんです。",
+  "alternatives": [
+   "【法人：ポータルサイト】会社情報を変更する方法を教えてください。"
+  ]
+ },
+ {
+  "faq_id": "2425",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2425",
+  "faq_title": "「円普通預金利息」の振込に、auマネ活 金利優遇の特典は含まれますか？",
+  "stratum": "キャンペーン/auマネ活",
+  "split": "tune",
+  "id": "amb-2425",
+  "original_question": "auマネ活の金利優遇って、普通預金の利息に含まれるんですか？",
+  "question": "金利優遇の特典って利息に含まれるんですか？",
+  "situation": "auマネ活の金利優遇を受けているんですが、普通預金利息の振込にそれが含まれているのかどうか知りたいです。",
+  "alternatives": [
+   "「円普通預金利息」の振込に、まとめて金利優遇の特典は含まれますか？",
+   "「円普通預金利息」の振込に、プレミアム金利優遇の特典は含まれますか？"
+  ]
+ },
+ {
+  "faq_id": "2893",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2893",
+  "faq_title": "円定期預金の「満期日取扱い」はどれを選べばよいですか？",
+  "stratum": "商品/円預金",
+  "split": "tune",
+  "id": "amb-2893",
+  "original_question": "定期預金が満期を迎えたとき、どの取扱いを選んだらいいですか？",
+  "question": "満期になったときの選択肢ってどんなのがあるんですか？",
+  "situation": "円定期預金を預けていて、満期を迎えるときにどういう選択ができるのか知りたいです",
+  "alternatives": [
+   "円定期預金の満期の取扱いがどうなるか教えてください。",
+   "円定期預金の満期の取扱方法を変更したいです。",
+   "円外貨セット定期の満期時の取扱いがどうなるか教えてください。"
+  ]
+ },
+ {
+  "faq_id": "152",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=152",
+  "faq_title": "【じぶんローン】保証会社はどこですか？",
+  "stratum": "商品/じぶんローン",
+  "split": "tune",
+  "id": "amb-152",
+  "original_question": "じぶんローンの保証会社ってどこなんですか？",
+  "question": "保証会社について詳しく知りたいんですけど。",
+  "situation": "じぶんローンを利用していて、保証会社がどういう役割を果たすのか知りたい。",
+  "alternatives": [
+   "【じぶんローン】保証会社とは何ですか？",
+   "【住宅ローン】保証会社はどこですか？"
+  ]
+ },
+ {
+  "faq_id": "2453",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2453",
+  "faq_title": "【住宅ローン】住宅ローン控除の年末調整に必要な住宅借入金等特別控除申...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-2453",
+  "original_question": "住宅ローン控除の申告書ってどこから手に入れるんですか？",
+  "question": "住宅ローン控除に必要な書類って銀行から送ってくれるんですか？",
+  "situation": "年末調整で住宅ローン控除を受けたいので、必要な書類がどこからもらえるのか知りたいです。",
+  "alternatives": [
+   "【住宅ローン】住宅ローン控除を受けるための確定申告の方法や必要な書類...",
+   "【住宅ローン】住宅ローン控除とはなんですか？"
+  ]
+ },
+ {
+  "faq_id": "1839",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1839",
+  "faq_title": "【FamiPay】FamiPayの利用に手数料はかかりますか？",
+  "stratum": "サービス/FamiPay",
+  "split": "tune",
+  "id": "amb-1839",
+  "original_question": "FamiPayにチャージするのに手数料ってかかりますか？",
+  "question": "チャージって手数料かかるんですか？",
+  "situation": "FamiPayを使い始めようと思ってるんです",
+  "alternatives": [
+   "Edyチャージの手数料はいくらですか。",
+   "【WINTICKET】チャージ・精算に手数料はかかりますか？",
+   "【au PAY プリペイドカード】auじぶん銀行からチャージする際に、手数料..."
+  ]
+ },
+ {
+  "faq_id": "175",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=175",
+  "faq_title": "【じぶんローン】審査結果はいつごろ、どのように教えてもらえますか？",
+  "stratum": "商品/じぶんローン",
+  "split": "tune",
+  "id": "amb-175",
+  "original_question": "じぶんローンに申し込んだんですけど、審査結果ってどうやって知ることができますか？",
+  "question": "審査結果ってメールで来るんですか？",
+  "situation": "じぶんローンに申し込んだので、審査結果がどこで確認できるのか知りたいです",
+  "alternatives": [
+   "【住宅ローン】審査結果はどのように連絡がありますか。"
+  ]
+ },
+ {
+  "faq_id": "1582",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1582",
+  "faq_title": "【三菱UFJ eスマート証券】auじぶん銀行経由で三菱UFJ eスマート証券口座...",
+  "stratum": "商品/株式・投資信託",
+  "split": "tune",
+  "id": "amb-1582",
+  "original_question": "eスマート証券の口座開設がまだ完了してないみたいなんですが、どこに確認すればいいですか？",
+  "question": "口座開設ってどのくらいで完了するんですか？",
+  "situation": "auじぶん銀行経由で証券口座を申し込んだんですが、まだ開設されていないようです",
+  "alternatives": [
+   "じぶん銀行アプリから申込んだ口座開設申込の受付状況はどこで確認できま...",
+   "口座開設の申込み後、口座番号はいつ確認できますか？"
+  ]
+ },
+ {
+  "faq_id": "2338",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2338",
+  "faq_title": "【法人：パソコンサービス：利用者管理/契約管理】振込取引を行う場合に...",
+  "stratum": "法人サービス/パソコンサービス",
+  "split": "tune",
+  "id": "amb-2338",
+  "original_question": "法人で振込をするときに、承認とかって必要なんですか？",
+  "question": "振込の承認って何人必要なんですか？",
+  "situation": "法人向けのパソコンサービスで振込取引を利用しているんです",
+  "alternatives": [
+   "【法人：パソコンサービス：総合振込/給与・賞与振込】承認済みのデータ...",
+   "【法人：パソコンサービス：振込振替】振込みは実施者のみで行うことがで..."
+  ]
+ },
+ {
+  "faq_id": "2343",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2343",
+  "faq_title": "【外貨自動積立】購入額が外貨普通預金残高に反映されません",
+  "stratum": "商品/外貨預金",
+  "split": "tune",
+  "id": "amb-2343",
+  "original_question": "外貨自動積立で買ったのに、残高に反映されてないんですけど？",
+  "question": "残高に反映されるまでどのくらい時間かかるんですか？",
+  "situation": "外貨自動積立で購入した分が、アプリに表示されていないんです",
+  "alternatives": [
+   "【AI外貨自動積立】購入額が外貨普通預金残高に反映されません"
+  ]
+ },
+ {
+  "faq_id": "430",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=430",
+  "faq_title": "Edyチャージはいつでもできますか？",
+  "stratum": "サービス/電子マネー",
+  "split": "tune",
+  "id": "amb-430",
+  "original_question": "Edyチャージって夜中でもできるんですか？",
+  "question": "何か制限とかありますか？",
+  "situation": "Edyチャージを使いたいんですけど、どんな条件が必要なのか知りたいです",
+  "alternatives": [
+   "Edyチャージを利用するためにはどうすればいいですか。",
+   "Edyチャージは、auのスマートフォンでもできますか。"
+  ]
+ },
+ {
+  "faq_id": "2677",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2677",
+  "faq_title": "【普通預金連動型 住宅ローン利息キャッシュバックプログラム】キャッシ...",
+  "stratum": "キャンペーン/普通預金連動型",
+  "split": "tune",
+  "id": "amb-2677",
+  "original_question": "キャッシュバックってどこに入金されるんですか？",
+  "question": "キャッシュバックってどこの口座に入るんですか？",
+  "situation": "エントリー内容を変更したいんですけど、変更後のキャッシュバック入金先がどうなるか知りたいです",
+  "alternatives": [
+   "【普通預金連動型 住宅ローン利息キャッシュバックプログラム】キャッシ..."
+  ]
+ },
+ {
+  "faq_id": "1606",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1606",
+  "faq_title": "【じぶん銀行スマホデビット】申込み方法について教えてください。",
+  "stratum": "サービス/じぶん銀行スマホデビット",
+  "split": "tune",
+  "id": "amb-1606",
+  "original_question": "スマホデビットを使いたいんですけど、どうやって申し込むんですか？",
+  "question": "スマホデビットの申し込みって、どうやってするんですか？",
+  "situation": "じぶん銀行の口座は持ってるんですけど、スマホデビットはまだ申し込んでないんです。",
+  "alternatives": [
+   "【じぶん銀行スマホデビット】申込みできませんでした。",
+   "【じぶん銀行スマホデビット】申込みにあたっての条件はありますか？",
+   "【じぶん銀行スマホデビット】申込みできない時間帯はありますか？"
+  ]
+ },
+ {
+  "faq_id": "2436",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2436",
+  "faq_title": "米ドルからほかの通貨へ直接預入れることはできますか？",
+  "stratum": "商品/外貨預金",
+  "split": "tune",
+  "id": "amb-2436",
+  "original_question": "米ドルを別の通貨に変えたいんですが、直接できますか？",
+  "question": "一度変更したら、もとに戻すことってできますか？",
+  "situation": "米ドルの外貨預金を別の通貨に変更したいんですけど",
+  "alternatives": [
+   "【AI外貨自動積立】積立を行う通貨を変更したいです。"
+  ]
+ },
+ {
+  "faq_id": "505",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=505",
+  "faq_title": "じぶん銀行アプリのダウンロード方法、アップデート方法を教えてください。",
+  "stratum": "アプリ・取引ツール/じぶん銀行アプリ",
+  "split": "tune",
+  "id": "amb-505",
+  "original_question": "じぶん銀行アプリってどこからダウンロードすればいいですか？",
+  "question": "アプリをインストールするにはどうすればいいですか？",
+  "situation": "じぶん銀行のアプリを使い始めたいのですが、まだダウンロードしていません。",
+  "alternatives": [
+   "【じぶん銀行totoアプリ】Androidユーザーですが、どこからダウンロード...",
+   "じぶん銀行アプリの利用設定方法を教えてください。"
+  ]
+ },
+ {
+  "faq_id": "1267",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1267",
+  "faq_title": "BIG付き定期預金は中途解約できますか？",
+  "stratum": "くじ・公営競技/BIG付き定期預金",
+  "split": "tune",
+  "id": "amb-1267",
+  "original_question": "BIG付き定期預金を途中でやめたいんですけど、できますか？",
+  "question": "定期預金を途中でやめたいんですけど、できますか？",
+  "situation": "BIG付き定期預金に加入しているんです",
+  "alternatives": [
+   "円定期預金を中途解約したいので、手続方法を教えてください。",
+   "円外貨セット定期を満期日前に中途解約できますか？"
+  ]
+ },
+ {
+  "faq_id": "2161",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2161",
+  "faq_title": "外貨預金の明細はどこで確認できますか？",
+  "stratum": "商品/外貨預金",
+  "split": "tune",
+  "id": "amb-2161",
+  "original_question": "外貨預金の取引内容ってどこで確認できますか？",
+  "question": "外貨預金の取引内容ってどこで見られますか？",
+  "situation": "外貨預金の取引内容全般を確認したいんです。",
+  "alternatives": [
+   "【外貨預金】預入れした外貨普通預金の為替レートはどうやって確認できま...",
+   "【外貨預金】預入れした外貨普通預金の為替レートはどうやって確認できま...",
+   "外貨預金の為替差益を確認する方法はありますか？"
+  ]
+ },
+ {
+  "faq_id": "2708",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2708",
+  "faq_title": "企業番号とは何ですか？",
+  "stratum": "サービス/スマホATM",
+  "split": "tune",
+  "id": "amb-2708",
+  "original_question": "スマホATMを使うときに、ATM画面に入力する番号って何ですか？",
+  "question": "スマホATMで使う番号とかパスワードって、何が違うんですか？",
+  "situation": "スマホATMを使う時に入力する番号の種類がよくわからないんです",
+  "alternatives": [
+   "スマホATM画面を起動するとログインパスワード入力が求められますが、な..."
+  ]
+ },
+ {
+  "faq_id": "1843",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1843",
+  "faq_title": "【住宅ローン】返済に関するご相談をお願いできますか？",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1843",
+  "original_question": "住宅ローンの返済について銀行に相談したいんですけど、どうすればいいですか？",
+  "question": "返済に関して何か問題が起きた時は、どこに連絡すればいいですか？",
+  "situation": "今後の返済について相談したいことがあるんです。",
+  "alternatives": [
+   "【住宅ローン】返済日に住宅ローンを支払いできない場合、どうすればいい...",
+   "【住宅ローン】返済日に返済額が足りなかった場合、どうなりますか。"
+  ]
+ },
+ {
+  "faq_id": "488",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=488",
+  "faq_title": "じぶん銀行アプリから口座開設申込後、2週間以上経ってもメールやキャッ...",
+  "stratum": "口座開設/口座開設の手順",
+  "split": "tune",
+  "id": "amb-488",
+  "original_question": "口座開設を申し込んでからキャッシュカードがまだ届かないんですけど。",
+  "question": "カードが届くまでどのくらい時間がかかるんですか？",
+  "situation": "アプリから口座開設を申し込んでから2週間以上経っています",
+  "alternatives": [
+   "キャッシュカード発送のメールを受取後、しばらく待ってもカードが届きま...",
+   "口座開設後、キャッシュカードはいつ届きますか？"
+  ]
+ },
+ {
+  "faq_id": "2339",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2339",
+  "faq_title": "【法人：パソコンサービス：はじめてのご利用】管理者ユーザ・一般ユーザ...",
+  "stratum": "法人サービス/パソコンサービス",
+  "split": "tune",
+  "id": "amb-2339",
+  "original_question": "法人のパソコンサービスで、複数のユーザを登録することってできますか？",
+  "question": "ユーザーを登録する時に何に注意すればいい？",
+  "situation": "パソコンサービスを初めて使うので、ユーザー登録の際の注意点を知りたい",
+  "alternatives": [
+   "【法人：パソコンサービス：利用者管理/契約管理】どのような利用者登録...",
+   "【法人：パソコンサービス：はじめてのご利用】新パソコンサービスを利用..."
+  ]
+ },
+ {
+  "faq_id": "857",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=857",
+  "faq_title": "【円仕組預金】スイッチ円定期預金が特約の実行によって特約通貨に交換の...",
+  "stratum": "商品/スイッチ円定期預金（円仕組預金）",
+  "split": "tune",
+  "id": "amb-857",
+  "original_question": "円仕組預金が外貨に交換されたとき、後で円に戻すのに手数料がかかりますか？",
+  "question": "外貨に交換するときって手数料かかるんですか？",
+  "situation": "満期で外貨が受け取れることになったんですが、それを円に戻したいんです",
+  "alternatives": [
+   "【外貨預金】取引に手数料はかかりますか？"
+  ]
+ },
+ {
+  "faq_id": "205",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=205",
+  "faq_title": "【じぶんローン】住所などの届出を変更したいのですが、どうすればいいで...",
+  "stratum": "商品/じぶんローン",
+  "split": "tune",
+  "id": "amb-205",
+  "original_question": "じぶんローンの契約後に引っ越したんですが、住所変更ってどうやるんですか？",
+  "question": "住所が変わったんですけど、どうやって手続きすればいいですか？",
+  "situation": "じぶんローンを利用していて、引越しで住所が変わりました。",
+  "alternatives": [
+   "【住宅ローン】住宅ローンの借り入れ後、新居へ転居した場合に届出住所は...",
+   "【じぶんローン】住所などの届出を変更したいのですが、どうすればいいで...",
+   "住所変更の手続き方法を教えてください。《リニューアル前のアプリ（V4～..."
+  ]
+ },
+ {
+  "faq_id": "2874",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2874",
+  "faq_title": "じぶん銀行決済の利用履歴はどこで確認できますか？《リニューアル前のア...",
+  "stratum": "サービス/じぶん銀行決済",
+  "split": "tune",
+  "id": "amb-2874",
+  "original_question": "じぶん銀行決済で送金した履歴ってアプリのどこで見られるんですか？",
+  "question": "入出金明細ってどこから見るんですか？",
+  "situation": "リニューアル後のアプリを使ってるんです",
+  "alternatives": [
+   "じぶん銀行決済の利用履歴はどこで確認できますか？",
+   "【口座振替プログラム】過去に口座振替の履歴があるか確認できますか？"
+  ]
+ },
+ {
+  "faq_id": "2012",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2012",
+  "faq_title": "【住宅ローン】本審査の途中で借入金額を変更できますか。",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-2012",
+  "original_question": "住宅ローンの審査中に借入額を減らしたいんですが、できますか？",
+  "question": "審査中に金額を変更したいんですが、対応してもらえますか？",
+  "situation": "住宅ローンの本審査を受けている途中です",
+  "alternatives": [
+   "【住宅ローン】(仮審査申込中)借入希望額を入力するとエラーメッセージが..."
+  ]
+ },
+ {
+  "faq_id": "38",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=38",
+  "faq_title": "円普通預金口座を長い間使っていない場合、解約されることはありますか？",
+  "stratum": "商品/円預金",
+  "split": "tune",
+  "id": "amb-38",
+  "original_question": "昔作った銀行口座をずっと使ってないんですが、勝手に解約されたりしますか？",
+  "question": "口座を解約したいんですけど、どんな場合に手続きできないんですか？",
+  "situation": "長い間口座を使っていなくて、自動的に解約されるのか心配なんです",
+  "alternatives": [
+   "口座解約する際、同一名義の他行口座を持っていない場合はどうすればよい...",
+   "外貨普通預金口座を開設したその日に解約しようとしたところ、手続きでき..."
+  ]
+ },
+ {
+  "faq_id": "2734",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2734",
+  "faq_title": "円普通預金の利息の入金日はいつですか？",
+  "stratum": "商品/円預金",
+  "split": "tune",
+  "id": "amb-2734",
+  "original_question": "普通預金の利息って、いつ口座に入ってくるんですか？",
+  "question": "利息ってどのくらいの頻度で入金されるんですか？",
+  "situation": "円普通預金の利息がいつ口座に反映されるのか知りたいんです",
+  "alternatives": [
+   "外貨普通預金の利息はいつ、どのように入金されますか?",
+   "円普通預金口座に入金された利息が「まとめて金利優遇」適用のはずなのに...",
+   "まとめて金利優遇の特典は、いつ、どのように入金されますか？"
+  ]
+ },
+ {
+  "faq_id": "2531",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2531",
+  "faq_title": "認証コードをメールで送ってもらうことはできますか？",
+  "stratum": "各種手続き",
+  "split": "tune",
+  "id": "amb-2531",
+  "original_question": "認証コードってメールで送ってもらえないんですか？",
+  "question": "認証コードって郵送以外の方法では受け取れないんですか？",
+  "situation": "メールで受け取りたいと考えているんですが、郵送じゃなきゃ無理なのか知りたいです。",
+  "alternatives": [
+   "認証コードはどのように届きますか。",
+   "認証コードの発行をキャンセルできますか？"
+  ]
+ },
+ {
+  "faq_id": "483",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=483",
+  "faq_title": "auじぶん銀行の募金はどのように行うのですか？",
+  "stratum": "サービス/募金・寄付",
+  "split": "tune",
+  "id": "amb-483",
+  "original_question": "auじぶん銀行から募金とか寄付ってできるんですか？",
+  "question": "募金するときに金額に制限とかあるんですか？",
+  "situation": "auじぶん銀行のウェブサイトから募金したいです",
+  "alternatives": [
+   "auじぶん銀行ウェブサイトの募金・寄付メニューから募金する場合、募金額..."
+  ]
+ },
+ {
+  "faq_id": "2764",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2764",
+  "faq_title": "ゆうちょ銀行ATMからauじぶん銀行口座への入金に手数料はかかりますか？",
+  "stratum": "じぶんプラス/手数料無料特典",
+  "split": "tune",
+  "id": "amb-2764",
+  "original_question": "ゆうちょ銀行のATMからこの銀行に入金するときに手数料かかりますか？",
+  "question": "ATMを使うときに手数料がかかることってありますか？",
+  "situation": "ゆうちょ銀行のATMからauじぶん銀行口座に入金したいんです。",
+  "alternatives": [
+   "ATMの利用手数料はいくらですか？"
+  ]
+ },
+ {
+  "faq_id": "656",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=656",
+  "faq_title": "【振込】振込手数料はいくらですか?",
+  "stratum": "サービス/振込",
+  "split": "tune",
+  "id": "amb-656",
+  "original_question": "銀行間の振込をするときの手数料って、いくらなんですか？",
+  "question": "振込手数料ってどんな時は無料になるんですか？",
+  "situation": "振込をする予定があって、手数料がかからない場合があるのか知りたいです",
+  "alternatives": [
+   "【振込】振込手数料は振込限度額に含まれますか？",
+   "【振込】夜間や休日に振込みを行った場合、手数料はいつもより多くかかり..."
+  ]
+ },
+ {
+  "faq_id": "1188",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1188",
+  "faq_title": "【住宅ローン】団体信用生命保険の加入にあたって、健康診断結果証明書の...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1188",
+  "original_question": "住宅ローンの団体信用生命保険の告知に、健康診断の結果が必要なんですか？",
+  "question": "健康診断の結果をアップロードするときに、有効期限ってあるんですか？",
+  "situation": "団体信用生命保険の加入手続きをしていて、健康診断結果をウェブサイトから提出する必要があるんです。",
+  "alternatives": [
+   "【住宅ローン】団体信用生命保険の告知には健康診断結果証明書が必要です...",
+   "【住宅ローン】ペアローン連生団体信用生命保険の告知には健康診断結果証..."
+  ]
+ },
+ {
+  "faq_id": "2519",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2519",
+  "faq_title": "マイナンバー（個人番号）の預貯金口座付番はどのように行えばいいですか？",
+  "stratum": "アプリ・取引ツール/インターネットバンキング",
+  "split": "tune",
+  "id": "amb-2519",
+  "original_question": "マイナンバーを銀行口座に登録するにはどうすればいいんですか？",
+  "question": "マイナンバーの提出ってどうやるんですか？",
+  "situation": "預貯金口座にマイナンバーを付番したいと考えています",
+  "alternatives": [
+   "マイナンバーの提出方法を教えてください。",
+   "口座を開設する際に、個人番号（マイナンバー）を届ける必要はありますか？"
+  ]
+ },
+ {
+  "faq_id": "536",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=536",
+  "faq_title": "お客さま番号とログインパスワードを入力しても、インターネットバンキン...",
+  "stratum": "ログインでお困りの方へ",
+  "split": "tune",
+  "id": "amb-536",
+  "original_question": "ネットバンキングにログインできなくなってしまったんですけど、どうしたらいいですか？",
+  "question": "ログインできないときはどうすればいいですか？",
+  "situation": "お客さま番号とパスワードを入力しても、ログイン画面でエラーが出てしまうんです。",
+  "alternatives": [
+   "インターネットバンキングへログインできません。",
+   "インターネットバンキングロックの一時解除方法を教えてください。"
+  ]
+ },
+ {
+  "faq_id": "2192",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2192",
+  "faq_title": "【じぶんプラス】WealthNavi for auじぶん銀行利用中。残高はあるのにス...",
+  "stratum": "じぶんプラス/スタンプ獲得",
+  "split": "tune",
+  "id": "amb-2192",
+  "original_question": "WealthNaviの残高があるのにじぶんプラスのスタンプが付かないのはなぜ？",
+  "question": "登録情報が一致していないと、スタンプってつかないんですか？",
+  "situation": "WealthNavi for auじぶん銀行を利用していて、残高があるのにスタンプがつかないんです。",
+  "alternatives": [
+   "【じぶんプラス】ステージの判定条件にある「総資産残高」は、何の合計で..."
+  ]
+ },
+ {
+  "faq_id": "1727",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1727",
+  "faq_title": "【住宅ローン】住宅ローンの物件とじぶんでんきを利用する物件が異なって...",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1727",
+  "original_question": "住宅ローンと電気の契約場所が違うと金利割引は受けられませんか？",
+  "question": "金利引下げが適用されないのはどんな場合ですか？",
+  "situation": "物件の住所と契約者の情報が合致していないんです",
+  "alternatives": [
+   "【住宅ローン】「住宅ローン金利優遇割（モバイル・でんき・ネット・TV）...",
+   "【住宅ローン】じぶんでんきの契約者と住宅ローンの契約者が別なのですが..."
+  ]
+ },
+ {
+  "faq_id": "234",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=234",
+  "faq_title": "【キャッシュワン】借入時に手数料はかかりますか？",
+  "stratum": "商品/キャッシュワン",
+  "split": "tune",
+  "id": "amb-234",
+  "original_question": "キャッシュワンでお金を借りるときに、何か費用がかかったりしませんか？",
+  "question": "キャッシュワンって、お金を借りるときにお金かかるんですか？",
+  "situation": "借入れや返済、カード再発行など、いろいろな場面での費用について知りたいです",
+  "alternatives": [
+   "【キャッシュワン】契約印紙代はかかりますか？",
+   "【キャッシュワン】ＡＴＭ利用料はかかりますか？",
+   "【キャッシュワン】年会費や手数料はかかりますか？"
+  ]
+ },
+ {
+  "faq_id": "1547",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1547",
+  "faq_title": "【即PAT】即PATの使い方などを教えてください。",
+  "stratum": "くじ・公営競技/即PAT",
+  "split": "tune",
+  "id": "amb-1547",
+  "original_question": "即PATってどうやって使うんですか？",
+  "question": "登録とか手続きって、どうやってやるんですか？",
+  "situation": "即PATのサービスを利用したいんですが、具体的な進め方がわからないです。",
+  "alternatives": [
+   "【即PAT】即PATの一括精算はいつ行われますか？",
+   "【即PAT】投票サービスの利用登録をしたいのですがどうすればできますか？"
+  ]
+ },
+ {
+  "faq_id": "1076",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=1076",
+  "faq_title": "【住宅ローン】土地だけの購入ですが、住宅ローンは利用できますか。",
+  "stratum": "商品/住宅ローン",
+  "split": "tune",
+  "id": "amb-1076",
+  "original_question": "土地だけを買うときに住宅ローンって組めるんですか？",
+  "question": "どんな土地だと住宅ローンが使えないんですか？",
+  "situation": "土地だけを買いたいんですが、どういう条件だと申し込めなくなるのか知りたいです",
+  "alternatives": [
+   "【住宅ローン】住宅ローンの対象となる土地・物件の範囲を教えてください。",
+   "【住宅ローン】土地計画法上、非線引区域の物件ですが、住宅ローンを利用..."
+  ]
+ },
+ {
+  "faq_id": "73",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=73",
+  "faq_title": "【外貨預金】取引に手数料はかかりますか？",
+  "stratum": "商品/外貨預金",
+  "split": "tune",
+  "id": "amb-73",
+  "original_question": "外貨預金の取引に手数料ってかかるんですか？",
+  "question": "外貨でやり取りするときに、お金がかかることってありますか？",
+  "situation": "円と外貨の間で両替するときと、外貨同士で預け替えするときで、手数料の扱いが違うのか知りたいです。",
+  "alternatives": [
+   "【外貨預金】どのような税金がかかりますか?",
+   "【外貨預金】為替差益に税金はかかりますか?"
+  ]
+ },
+ {
+  "faq_id": "2388",
+  "source_url": "https://help.jibunbank.co.jp/faq_detail.html?id=2388",
+  "faq_title": "ログイン後の画面に表示されるPontaポイントとPontaカードのポイントが違...",
+  "stratum": "じぶんプラス/Pontaポイント・au",
+  "split": "tune",
+  "id": "amb-2388",
+  "original_question": "アプリに表示されてるポイント数とPontaカードのポイントが違うのはなぜ？",
+  "question": "ポイントの数字が合わないときはどうしたらいいですか？",
+  "situation": "ログイン後に表示されるポイント数と、カードのポイント数が違ってるんです",
+  "alternatives": [
+   "Pontaポイント倍率とは何ですか？",
+   "【じぶんプラス】じぶんプラスでためたPontaポイントがPontaアプリ（もし..."
+  ]
+ }
+]
