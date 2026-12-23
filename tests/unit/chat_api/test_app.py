@@ -66,6 +66,16 @@ class _FakeBedrock:
         self.embedded: str | None = None
         self.summarized: list[str] = []
         self.allow_clarifying: bool | None = None
+        self.product_open = False
+        self.product_checked: list[str] = []
+        self.product_delay = 0.0
+        self.answered = False
+
+    async def needs_product(self, question: str) -> bool:
+        self.product_checked.append(question)
+        if self.product_delay:
+            await asyncio.sleep(self.product_delay)
+        return self.product_open
 
     async def embed(self, text: str) -> list[float]:
         self.embedded = text
@@ -104,6 +114,7 @@ class _FakeBedrock:
         escalation_hint: bool = False,
         no_questions: bool = False,
     ) -> AsyncIterator[str]:
+        self.answered = True
         self.allow_clarifying = allow_clarifying
         self.no_questions = no_questions
         self.escalation_hint = escalation_hint
@@ -771,3 +782,152 @@ def test_chat_fallback_save_failure_still_ends_cleanly(monkeypatch: pytest.Monke
     events = _parse_sse(resp.text)
     assert dict(events)["done"] == {"hit": False}
     assert "error" not in dict(events)
+
+
+# --- asking which product first -------------------------------------------------
+
+
+def test_chat_asks_which_product_when_the_question_names_none(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bedrock = _FakeBedrock(["unused"])
+    bedrock.product_open = True
+    history = _install(monkeypatch, hits=[_hit(0.9)], bedrock=bedrock)
+
+    with TestClient(app) as client:
+        resp = client.post("/chat", json={"message": "手数料って無料?", "sessionId": "s1"})
+
+    events = _parse_sse(resp.text)
+    assert "".join(d for e, d in events if e == "token") == app_module.ASK_PRODUCT
+    assert dict(events)["sources"] == []
+    assert dict(events)["done"] == {"hit": True}
+    assert bedrock.product_checked == ["手数料って無料?"]
+    assert bedrock.answered is False
+    # Saved as a question asked back, so it counts toward the limit.
+    assert [(t.role, t.kind) for _, t in history.turns] == [("user", ""), ("assistant", "clarify")]
+    assert history.turns[1][1].text == app_module.ASK_PRODUCT
+
+
+def test_chat_answers_when_the_question_names_a_product(monkeypatch: pytest.MonkeyPatch) -> None:
+    bedrock = _FakeBedrock(["答え"])
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=bedrock)
+
+    with TestClient(app) as client:
+        client.post("/chat", json={"message": "住宅ローンの手数料", "sessionId": "s1"})
+
+    assert bedrock.product_checked == ["住宅ローンの手数料"]
+    assert bedrock.answered is True
+
+
+def test_chat_does_not_ask_for_the_product_after_asking_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recent = [_turn("user"), _turn("assistant", "clarify")]
+    bedrock = _FakeBedrock(["答え"])
+    bedrock.product_open = True
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=bedrock, history=_FakeHistory(recent))
+
+    with TestClient(app) as client:
+        client.post("/chat", json={"message": "カードローンです", "sessionId": "s1"})
+
+    assert bedrock.product_checked == []
+    assert bedrock.answered is True
+
+
+def test_chat_does_not_ask_anonymous_callers_for_the_product(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bedrock = _FakeBedrock(["答え"])
+    bedrock.product_open = True
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=bedrock)
+
+    with TestClient(app) as client:
+        client.post("/chat", json={"message": "手数料って無料?"})
+
+    assert bedrock.product_checked == []
+    assert bedrock.answered is True
+
+
+def test_chat_checks_the_condensed_follow_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    personalizer = _FakePersonalizer("顧客: 住宅ローンの金利は?\nエージェント: 年0.5%です")
+    bedrock = _FakeBedrock(["答え"])
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=bedrock, personalizer=personalizer)
+
+    with TestClient(app) as client:
+        client.post("/chat", json={"message": "手数料は?", "sessionId": "s1"})
+
+    assert bedrock.product_checked == ["手数料は?::condensed"]
+
+
+def test_chat_product_check_timeout_answers_as_before(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app_module, "PRODUCT_CHECK_TIMEOUT_S", 0.01)
+    bedrock = _FakeBedrock(["答え"])
+    bedrock.product_open = True
+    bedrock.product_delay = 1.0
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=bedrock)
+
+    with TestClient(app) as client:
+        resp = client.post("/chat", json={"message": "手数料って無料?", "sessionId": "s1"})
+
+    assert "".join(d for e, d in _parse_sse(resp.text) if e == "token") == "答え"
+
+
+def test_chat_asks_for_the_product_even_when_the_search_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _BrokenSearcher(_FakeSearcher):
+        async def search(self, query_vec: list[float], top_k: int) -> list[SearchHit]:
+            raise DynamoAccessError("down")
+
+    bedrock = _FakeBedrock(["unused"])
+    bedrock.product_open = True
+    _install(monkeypatch, hits=[], bedrock=bedrock)
+    monkeypatch.setattr(app_module, "_searcher", _BrokenSearcher([]))
+
+    with TestClient(app) as client:
+        resp = client.post("/chat", json={"message": "手数料って無料?", "sessionId": "s1"})
+
+    events = _parse_sse(resp.text)
+    assert "".join(d for e, d in events if e == "token") == app_module.ASK_PRODUCT
+    assert "error" not in dict(events)
+
+
+def test_chat_still_asks_for_the_product_when_saving_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _BrokenHistory(_FakeHistory):
+        async def append_turn(self, customer_id: str, turn: Any) -> None:
+            raise DynamoAccessError("down")
+
+    bedrock = _FakeBedrock(["unused"])
+    bedrock.product_open = True
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=bedrock, history=_BrokenHistory())
+
+    with TestClient(app) as client:
+        resp = client.post("/chat", json={"message": "手数料って無料?", "sessionId": "s1"})
+
+    events = _parse_sse(resp.text)
+    assert "".join(d for e, d in events if e == "token") == app_module.ASK_PRODUCT
+    assert dict(events)["done"] == {"hit": True}
+
+
+def test_chat_reply_to_the_product_question_is_answered(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _RecordingHistory(_FakeHistory):
+        async def get_recent(self, customer_id: str, limit: int = 5) -> list[Any]:
+            return [t for _, t in reversed(self.turns)][:limit]
+
+    bedrock = _FakeBedrock(["答え"])
+    bedrock.product_open = True
+    history = _RecordingHistory()
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=bedrock, history=history)
+
+    with TestClient(app) as client:
+        client.post("/chat", json={"message": "手数料って無料?", "sessionId": "s1"})
+        assert bedrock.answered is False
+        client.post("/chat", json={"message": "住宅ローンです", "sessionId": "s1"})
+
+    # The reply follows a question asked back: no second product check, and
+    # the answer may ask back once more (one of two used).
+    assert bedrock.product_checked == ["手数料って無料?"]
+    assert bedrock.answered is True
+    assert bedrock.allow_clarifying is True

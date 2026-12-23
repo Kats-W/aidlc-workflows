@@ -117,3 +117,12 @@ async def test_turn_kind_round_trips_and_defaults_empty(history_table) -> None: 
     assert "kind" not in raw  # an empty kind is not written
     recent = await repo.get_recent("cust-1", limit=2)
     assert [t.kind for t in recent] == ["clarify", ""]
+
+
+async def test_get_recent_reads_consistently() -> None:
+    from unittest.mock import MagicMock
+
+    table = MagicMock()
+    table.query.return_value = {"Items": []}
+    await HistoryRepository(table=table).get_recent("c1", limit=3)
+    assert table.query.call_args.kwargs["ConsistentRead"] is True

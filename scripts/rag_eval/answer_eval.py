@@ -46,6 +46,8 @@ import boto3
 from src.common.bedrock_client import (
     ANSWER_MODEL_ID,
     ANTHROPIC_VERSION,
+    ASK_PRODUCT,
+    PRODUCT_CHECK_TIMEOUT_S,
     RAG_ANSWER_MODEL_ID,
     BedrockClient,
 )
@@ -84,7 +86,7 @@ _IN_SCOPE = """あなたは銀行チャットボットの厳格な評価者で�
 
 # 正解の FAQ(回答者には見えていない)
 {reference}
-
+{situation}
 {premises}
 # 採点基準
 - faithfulness(1-5): 回答の主張がすべて参考情報で裏付けられているか。
@@ -131,6 +133,27 @@ _CUSTOMER = """あなたは銀行のチャットを使っているお客さま�
 
 あなたの状況として自然な返事を、話し言葉で1文(40字以内)だけ書いてください。
 知りたいことの答えの中身は書かないでください。返事の本文だけを出力してください。"""
+
+#: For the vague questions: the customer gives their situation only when asked.
+_CUSTOMER_AMBIGUOUS = """あなたは銀行のチャットを使っているお客さまです。
+知りたいこと(チャットには見えていません。答えはまだ知りません): {need}
+あなたの状況: {situation}
+
+ここまでの会話:
+{conversation}
+
+チャットの最後の確認に、あなたの状況から分かることだけを、話し言葉で1文(40字以内)で答えてください。
+聞かれていないことは話さない。状況から分からないことは「わかりません」と答える。
+オペレーターは求めない。返事の本文だけを出力してください。"""
+
+#: Experiment D: before searching, ask which product when the question needs it.
+
+_SITUATION = """
+# お客さまの実際の状況(回答者には見えていない。会話で聞き出せた分だけ回答者は知っている)
+{situation}
+最終回答がこの状況のお客さまの役に立つかで usefulness と verdict を決めてください。
+別のケースの答えだけで、この状況に当たらないなら wrong です。
+"""
 
 
 def _invoke_text(client: Any, model: str, prompt: str, max_tokens: int) -> str:
@@ -229,6 +252,8 @@ async def _run_chat(
     client: Any,
     q: dict[str, Any],
     need: str,
+    never_ask: bool = False,
+    ask_product: bool = False,
 ) -> dict[str, Any]:
     """The web chat, turn by turn: while the AI asks back (at most
     MAX_CLARIFICATIONS times in a row), a simulated customer replies."""
@@ -237,18 +262,34 @@ async def _run_chat(
     lines: list[str] = []
     message = q["question"]
     clarified = 0
+    asked_product = False
+    if ask_product:
+        try:  # same deadline as the chat: past it, answer as before
+            asked_product = await asyncio.wait_for(
+                bedrock.needs_product(_untag_q(message)), PRODUCT_CHECK_TIMEOUT_S
+            )
+        except TimeoutError:
+            asked_product = False
+    if asked_product:
+        lines += [f"顧客: {message}", f"エージェント: {ASK_PRODUCT}"]
+        clarified = 1
+        message = await _customer_reply(client, q, need, lines)
     while True:
         history_text = "\n".join(lines[-HISTORY_TURNS:])
         query = await bedrock.condense_query(message, history_text)
         hits = await searcher.search(await bedrock.embed(query), top_k=TOP_K)
         usable = [h for h in hits if h.score >= MIN_HIT_SCORE]
         conversation = "\n".join([*lines, f"顧客: {message}"])
-        row: dict[str, Any] = {"clarifications": clarified, "conversation": conversation}
+        row: dict[str, Any] = {
+            "clarifications": clarified,
+            "asked_product": asked_product,
+            "conversation": conversation,
+        }
         if not usable:
             row.update(fallback=True, answer="(fallback)", sources=[], context="")
             return row
         chunks = [{"text": h.text, "source_url": h.source_url} for h in usable]
-        may_ask = clarified < MAX_CLARIFICATIONS
+        may_ask = not never_ask and clarified < MAX_CLARIFICATIONS
         text, asked = await _answer(bedrock, message, chunks, history_text, may_ask)
         if not asked:
             row.update(
@@ -269,9 +310,23 @@ async def _run_chat(
                 over_limit=True,
             )
             return row
+        message = await _customer_reply(client, q, need, lines)
+
+
+def _untag_q(text: str) -> str:
+    return text.replace("<", "").replace(">", "")
+
+
+async def _customer_reply(client: Any, q: dict[str, Any], need: str, lines: list[str]) -> str:
+    """The simulated customer's one-line reply to the AI's last question."""
+    if "situation" in q:
+        prompt = _CUSTOMER_AMBIGUOUS.format(
+            need=need, situation=q["situation"], conversation="\n".join(lines)
+        )
+    else:
         prompt = _CUSTOMER.format(need=need, conversation="\n".join(lines))
-        reply = await asyncio.to_thread(_invoke_text, client, RAG_ANSWER_MODEL_ID, prompt, 120)
-        message = reply.strip().splitlines()[0] if reply.strip() else "わかりません"
+    reply = await asyncio.to_thread(_invoke_text, client, RAG_ANSWER_MODEL_ID, prompt, 120)
+    return reply.strip().splitlines()[0] if reply.strip() else "わかりません"
 
 
 async def main() -> None:
@@ -281,13 +336,31 @@ async def main() -> None:
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--no-oos", action="store_true", help="skip the out-of-scope questions")
     ap.add_argument("--out", type=Path)
+    ap.add_argument(
+        "--set",
+        choices=["standard", "ambiguous"],
+        default="standard",
+        help="ambiguous: vague questions from build_ambiguous_set.py (no out-of-scope)",
+    )
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--never-ask", action="store_true", help="the AI never asks back")
+    mode.add_argument(
+        "--ask-product",
+        action="store_true",
+        help="experiment D: first ask which product when the question leaves it open",
+    )
     args = ap.parse_args()
 
-    eval_set = json.loads((HERE / "eval_set.json").read_text("utf-8"))
+    name = "ambiguous_set.json" if args.set == "ambiguous" else "eval_set.json"
+    eval_set = json.loads((HERE / name).read_text("utf-8"))
     qs = [q for q in eval_set if q["split"] == args.split]
     random.Random(args.seed).shuffle(qs)
     qs = qs[: args.limit]
-    oos = [] if args.no_oos else json.loads((HERE / "out_of_scope.json").read_text("utf-8"))
+    oos = (
+        []
+        if args.no_oos or args.set == "ambiguous"
+        else json.loads((HERE / "out_of_scope.json").read_text("utf-8"))
+    )
 
     searcher = CosineSimilaritySearcher(
         VectorStore(), VectorCacheS3Store(bucket=os.environ["CRAWL_CONTENT_BUCKET"])
@@ -316,7 +389,9 @@ async def main() -> None:
             ref = refs.get(q.get("source_url", ""), "(取得できず)")
             # The customer knows their situation (the FAQ's title), not the answer.
             need = q["faq_title"] if in_scope else q["question"]
-            run = await _run_chat(bedrock, searcher, client, q, need)
+            run = await _run_chat(
+                bedrock, searcher, client, q, need, args.never_ask, args.ask_product
+            )
             row: dict[str, Any] = {
                 "id": q["id"],
                 "in_scope": in_scope,
@@ -335,7 +410,8 @@ async def main() -> None:
             }
             verdicts = IN_SCOPE_VERDICTS if in_scope else OUT_OF_SCOPE_VERDICTS
             if in_scope:
-                prompt = _IN_SCOPE.format(reference=ref, **fields)
+                situation = _SITUATION.format(situation=q["situation"]) if "situation" in q else ""
+                prompt = _IN_SCOPE.format(reference=ref, situation=situation, **fields)
                 row["source_rank"] = next(
                     (i + 1 for i, u in enumerate(run["sources"]) if _same_page(u, q["source_url"])),
                     None,
@@ -374,6 +450,7 @@ def _summary(ins: list[dict[str, Any]], oos: list[dict[str, Any]]) -> None:
         print(f"  {name:22s} {k:4d}/{n} {k / n:6.1%} (95% CI {lo:.1%}-{hi:.1%})")
     print(f"  verdicts: {dict(v)}")
     print(f"  clarifications: {dict(Counter(r.get('clarifications', 0) for r in ins))}")
+    print(f"  asked which product first: {sum(bool(r.get('asked_product')) for r in ins)}")
     graded = [r for r in ins if all(k in r for k in _SCORES)]
     if graded:
         faith = sum(r["faithfulness"] for r in graded) / len(graded)
