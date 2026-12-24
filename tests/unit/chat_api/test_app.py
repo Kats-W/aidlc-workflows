@@ -330,6 +330,16 @@ def test_chat_requires_sign_in_with_only_a_user_pool(monkeypatch: pytest.MonkeyP
     assert escalate.status_code == 401
 
 
+def test_unconfigured_api_is_closed_without_the_local_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("CHAT_ALLOW_ANONYMOUS")
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=_FakeBedrock(["ok"]))
+    with TestClient(app) as client:
+        resp = client.post("/chat", json={"message": "金利"})
+    assert resp.status_code == 401
+
+
 def test_half_configured_sign_in_closes_the_api(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(app_module, "_token_verifier", None)
     monkeypatch.delenv("DEMO_API_KEY", raising=False)

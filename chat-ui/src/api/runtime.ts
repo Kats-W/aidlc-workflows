@@ -111,8 +111,16 @@ async function tokenRequest(body: Record<string, string>): Promise<Record<string
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: hosted.clientId, ...body }),
   });
-  if (res.status >= 400 && res.status < 500) {
-    throw new TokenRejected(`token endpoint HTTP ${res.status}`);
+  if (res.status === 400 || res.status === 401) {
+    // Only these errors mean the code or refresh token will never work; a
+    // throttled (429) or otherwise failed request may pass when tried again.
+    const err = await res
+      .json()
+      .then((j: { error?: unknown }) => j.error)
+      .catch(() => undefined);
+    if (err === 'invalid_grant' || err === 'invalid_client' || err === 'unauthorized_client') {
+      throw new TokenRejected(`token endpoint: ${String(err)}`);
+    }
   }
   if (!res.ok) throw new Error(`token endpoint HTTP ${res.status}`);
   return (await res.json()) as Record<string, unknown>;
@@ -170,24 +178,31 @@ export async function signIn(): Promise<void> {
   window.location.assign(`https://${hosted.authDomain}/oauth2/authorize?${params}`);
 }
 
-/** Revoke the refresh token, forget the tokens and end the Cognito session. */
-export async function signOut(): Promise<void> {
+/**
+ * Revoke the refresh token, then forget the tokens and end the Cognito
+ * session (Cognito's /logout does not revoke tokens already issued). Resolves
+ * to false, keeping the tokens so the user can try again, if the revocation
+ * did not go through.
+ */
+export async function signOut(): Promise<boolean> {
+  if (!hosted) return true;
   const refreshToken = tokens?.refreshToken;
-  saveTokens(null);
-  if (!hosted) return;
   if (refreshToken) {
     try {
-      await fetch(`https://${hosted.authDomain}/oauth2/revoke`, {
+      const res = await fetch(`https://${hosted.authDomain}/oauth2/revoke`, {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ token: refreshToken, client_id: hosted.clientId }),
       });
+      if (!res.ok) return false;
     } catch {
-      // Signing out locally and at Cognito below still ends this session.
+      return false;
     }
   }
+  saveTokens(null);
   const params = new URLSearchParams({ client_id: hosted.clientId, logout_uri: redirectUri() });
   window.location.assign(`https://${hosted.authDomain}/logout?${params}`);
+  return true;
 }
 
 /**
@@ -252,7 +267,10 @@ export async function initRuntime(): Promise<boolean> {
     if (stored) {
       tokens = stored;
       if (stored.expiresAt - REFRESH_MARGIN_MS > Date.now()) saveTokens(stored);
-      else await refresh();
+      else if (!(await refresh()) && tokens) {
+        // Expired, and Cognito could not be reached to renew it.
+        throw new Error('ログイン状態を更新できませんでした。通信状況を確かめてください');
+      }
     }
   }
   if (!tokens) {

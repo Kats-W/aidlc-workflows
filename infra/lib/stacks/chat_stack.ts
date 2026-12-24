@@ -425,15 +425,21 @@ export class ChatStack extends cdk.Stack {
         responseHeadersPolicy: new cloudfront.ResponseHeadersPolicy(this, 'ChatWebHeaders', {
           securityHeadersBehavior: {
             // Scripts only from the page itself: an injected script cannot run
-            // and read the tokens. The API, Cognito and the Connect operator
-            // chat (participant API + websocket) are reached over https/wss.
+            // and read the tokens. Requests only to the chat API, Cognito and
+            // the Connect operator chat (participant API + its websocket).
             contentSecurityPolicy: {
               contentSecurityPolicy: [
                 "default-src 'self'",
                 "script-src 'self'",
                 "style-src 'self' 'unsafe-inline'",
                 "img-src 'self' data:",
-                "connect-src 'self' https: wss:",
+                [
+                  "connect-src 'self'",
+                  `https://*.lambda-url.${this.region}.on.aws`,
+                  `https://*.auth.${this.region}.amazoncognito.com`,
+                  `https://participant.connect.${this.region}.amazonaws.com`,
+                  `wss://*.transport.connect.${this.region}.amazonaws.com`,
+                ].join(' '),
                 "object-src 'none'",
                 "base-uri 'self'",
                 "form-action 'self'",

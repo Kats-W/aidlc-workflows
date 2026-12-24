@@ -27,6 +27,8 @@ let tokenBodies: URLSearchParams[];
 let tokenStatus: number;
 let tokenNetworkError: boolean;
 let revoked: URLSearchParams[];
+let tokenError: string;
+let revokeStatus: number;
 
 function setUrl(href: string): void {
   const url = new URL(href);
@@ -48,6 +50,8 @@ beforeEach(() => {
   tokenStatus = 200;
   tokenNetworkError = false;
   revoked = [];
+  tokenError = 'invalid_grant';
+  revokeStatus = 200;
   vi.stubEnv('VITE_CHAT_ENDPOINT', '');
   vi.stubEnv('VITE_DEMO_KEY', '');
   vi.stubGlobal('localStorage', new MemoryStorage());
@@ -59,14 +63,16 @@ beforeEach(() => {
       if (url === '/config.json') return new Response(JSON.stringify(CONFIG));
       if (url === 'https://auth.example/oauth2/revoke') {
         revoked.push(new URLSearchParams(String(init?.body)));
-        return new Response('');
+        return new Response('', { status: revokeStatus });
       }
       if (url === 'https://auth.example/oauth2/token') {
         if (tokenNetworkError) throw new TypeError('Failed to fetch');
         tokenBodies.push(new URLSearchParams(String(init?.body)));
+        if (tokenStatus !== 200) {
+          return new Response(JSON.stringify({ error: tokenError }), { status: tokenStatus });
+        }
         return new Response(
           JSON.stringify({ access_token: 'access-1', refresh_token: 'refresh-1', expires_in: 3600 }),
-          { status: tokenStatus },
         );
       }
       throw new Error(`unexpected fetch ${url}`);
@@ -201,5 +207,41 @@ describe('hosted sign-in', () => {
     expect(revoked[0].get('client_id')).toBe('client-1');
     expect(localStorage.getItem('chat.tokens')).toBeNull();
     expect(assigned[0]).toContain('https://auth.example/logout?');
+  });
+
+  it('keeps the tokens when the refresh is throttled', async () => {
+    localStorage.setItem(
+      'chat.tokens',
+      JSON.stringify({ accessToken: 'a', refreshToken: 'r', expiresAt: Date.now() + 60_000 }),
+    );
+    tokenStatus = 429;
+    tokenError = 'TooManyRequests';
+    const rt = await load();
+    expect(await rt.initRuntime()).toBe(true);
+    expect(localStorage.getItem('chat.tokens')).not.toBeNull();
+  });
+
+  it('reports an expired token that cannot be renewed instead of using it', async () => {
+    localStorage.setItem(
+      'chat.tokens',
+      JSON.stringify({ accessToken: 'old', refreshToken: 'r', expiresAt: Date.now() - 1 }),
+    );
+    tokenNetworkError = true;
+    const rt = await load();
+    await expect(rt.initRuntime()).rejects.toThrow('ログイン状態を更新できませんでした');
+    expect(assigned).toEqual([]);
+  });
+
+  it('keeps the tokens when revocation fails, so sign-out can be retried', async () => {
+    localStorage.setItem(
+      'chat.tokens',
+      JSON.stringify({ accessToken: 'a', refreshToken: 'r', expiresAt: Date.now() + 3600_000 }),
+    );
+    revokeStatus = 500;
+    const rt = await load();
+    await rt.initRuntime();
+    expect(await rt.signOut()).toBe(false);
+    expect(localStorage.getItem('chat.tokens')).not.toBeNull();
+    expect(assigned).toEqual([]);
   });
 });

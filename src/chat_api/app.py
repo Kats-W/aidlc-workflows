@@ -189,13 +189,18 @@ def _verify_key(
 ) -> None:
     """Let in the shared demo key or a signed-in user of the chat user pool.
 
-    With neither ``DEMO_API_KEY`` nor a user pool configured (local
-    development) the check is skipped. See :mod:`src.chat_api.auth`.
+    With neither ``DEMO_API_KEY`` nor a user pool configured, the API is
+    closed unless ``CHAT_ALLOW_ANONYMOUS=1`` says otherwise (local
+    development only): settings lost in a deploy must not open it. See
+    :mod:`src.chat_api.auth`.
     """
     expected = os.environ.get("DEMO_API_KEY", "")
     verifier = make_token_verifier()
     if not expected and verifier is None:
-        return
+        if os.environ.get("CHAT_ALLOW_ANONYMOUS") == "1":
+            return
+        logger.error("no demo key or user pool configured; the chat API is closed")
+        raise HTTPException(status_code=401, detail="sign-in is not configured")
     if expected and x_demo_key and hmac.compare_digest(x_demo_key, expected):
         return
     scheme, _, token = (authorization or "").partition(" ")
