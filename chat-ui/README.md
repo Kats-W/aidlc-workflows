@@ -17,6 +17,27 @@ cp .env.example .env.local
 npm run dev   # http://localhost:5174
 ```
 
+## スマホから使う（ホスティング版）
+
+dev へのデプロイで、CloudFront にホスティング版が置かれます。URL は ChatStack の出力
+`ChatWebUrl` です。Cognito のユーザープール（自己登録なし・認証アプリの MFA 必須）に
+登録した人だけがログインできます。ユーザーは管理者が作ります:
+
+```bash
+POOL_ID=$(aws cloudformation describe-stacks --stack-name AuJibunBank-dev-Chat \
+  --query "Stacks[0].Outputs[?OutputKey=='ChatUserPoolId'].OutputValue" --output text)
+aws cognito-idp admin-create-user --user-pool-id "$POOL_ID" \
+  --username <メールアドレス> \
+  --user-attributes Name=email,Value=<メールアドレス> Name=email_verified,Value=true \
+  --desired-delivery-mediums EMAIL
+```
+
+仮パスワードがメールで届きます。初回ログインでパスワードを変え、認証アプリ（Google
+Authenticator など）を登録します。
+
+ホスティング版は `npm run build:hosted` で作ります。`.env.local` を読まず（デモキーを
+含めない）、API とログインの設定は実行時に `/config.json` から読みます。
+
 ## 環境変数
 
 - `VITE_CHAT_ENDPOINT` — ChatStack の CfnOutput `ChatApiUrl`（Function URL）

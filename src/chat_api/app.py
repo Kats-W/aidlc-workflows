@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import os
 from collections.abc import AsyncIterator
@@ -31,6 +32,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from src.chat_api.auth import CognitoTokenVerifier
 from src.chat_api.clarify import TURN_KIND_CLARIFY, clarifications_in_a_row
 from src.common.bedrock_client import (
     ASK_PRODUCT,
@@ -159,14 +161,40 @@ def make_connect_client() -> Any:
     return boto3.client("connect")
 
 
-def _verify_key(x_demo_key: str | None = Header(default=None)) -> None:
-    """Reject requests without the shared demo key, when one is configured.
+_token_verifier: CognitoTokenVerifier | None = None
 
-    If ``DEMO_API_KEY`` is unset (local development) the check is skipped.
+
+def make_token_verifier() -> CognitoTokenVerifier | None:
+    """The hosted page's sign-in check, or ``None`` when no user pool is set."""
+    global _token_verifier
+    pool_id = os.environ.get("CHAT_USER_POOL_ID", "")
+    client_id = os.environ.get("CHAT_USER_POOL_CLIENT_ID", "")
+    if not pool_id or not client_id:
+        return None
+    if _token_verifier is None:
+        _token_verifier = CognitoTokenVerifier(pool_id, client_id)
+    return _token_verifier
+
+
+def _verify_key(
+    x_demo_key: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+) -> None:
+    """Let in the shared demo key or a signed-in user of the chat user pool.
+
+    With neither ``DEMO_API_KEY`` nor a user pool configured (local
+    development) the check is skipped. See :mod:`src.chat_api.auth`.
     """
-    expected = os.environ.get("DEMO_API_KEY")
-    if expected and x_demo_key != expected:
-        raise HTTPException(status_code=401, detail="invalid demo key")
+    expected = os.environ.get("DEMO_API_KEY", "")
+    verifier = make_token_verifier()
+    if not expected and verifier is None:
+        return
+    if expected and x_demo_key and hmac.compare_digest(x_demo_key, expected):
+        return
+    scheme, _, token = (authorization or "").partition(" ")
+    if verifier is not None and scheme.lower() == "bearer" and verifier.verify(token.strip()):
+        return
+    raise HTTPException(status_code=401, detail="sign-in required")
 
 
 def _sse(event: str, data: Any) -> str:

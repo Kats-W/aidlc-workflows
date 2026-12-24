@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { streamChat, type Source } from './api/chatClient';
 import { HumanChatSession } from './api/humanChat';
+import { isHosted, signOut } from './api/runtime';
 import { remarkPlugins } from './markdown';
 
 interface Message {
@@ -156,6 +157,11 @@ export function App() {
             disabled={humanMode === 'connecting' || busy}
           >
             {humanMode === 'connecting' ? '接続中…' : 'オペレーターに相談'}
+          </button>
+        )}
+        {isHosted() && (
+          <button className="signout" onClick={signOut} disabled={humanMode !== 'none'}>
+            ログアウト
           </button>
         )}
       </header>

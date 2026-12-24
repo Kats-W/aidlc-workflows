@@ -74,6 +74,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+      - run: npm run build:hosted
 
   cdk-deploy-dev:
     name: CDK Deploy (dev)
@@ -144,6 +145,13 @@ jobs:
         run: npx cdk deploy AuJibunBank-dev-Improvement --context env=dev --require-approval never
       - name: Deploy Dashboard
         run: npx cdk deploy AuJibunBank-dev-Dashboard --context env=dev --require-approval never
+      # The hosted chat page (S3 + CloudFront) is uploaded by the Chat stack:
+      # build it first. build:hosted holds no key and fails if one leaks in.
+      - name: Build hosted chat page
+        working-directory: chat-ui
+        run: |
+          npm ci
+          npm run build:hosted
       - name: Deploy Chat
         run: npx cdk deploy AuJibunBank-dev-Chat --context env=dev --require-approval never
       - name: Comment deploy result on merged PR

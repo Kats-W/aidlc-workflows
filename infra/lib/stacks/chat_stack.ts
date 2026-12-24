@@ -7,6 +7,13 @@ import * as kms from 'aws-cdk-lib/aws-kms';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import * as connect from 'aws-cdk-lib/aws-connect';
+import * as s3 from 'aws-cdk-lib/aws-s3';
+import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
+import * as cloudfront from 'aws-cdk-lib/aws-cloudfront';
+import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
+import * as cognito from 'aws-cdk-lib/aws-cognito';
+import * as fs from 'fs';
+import * as path from 'path';
 
 /**
  * Props for {@link ChatStack}.
@@ -29,6 +36,13 @@ export interface ChatStackProps extends cdk.StackProps {
  * Access is lightly protected for a public demo: a generated demo key (Secrets
  * Manager, injected as DEMO_API_KEY) plus a low reserved-concurrency cap to
  * bound Bedrock spend. IAM mirrors RagHandler's least-privilege grants.
+ *
+ *   - Hosted chat page: chat-ui's hosted build in a private S3 bucket behind
+ *     CloudFront, so the chat opens on a phone. Signing in goes through a
+ *     Cognito user pool with no self sign-up and TOTP MFA required, so only
+ *     users an administrator creates can use it; the API accepts their access
+ *     tokens besides the demo key. The page reads the API URL and sign-in
+ *     settings from /config.json, written here at deploy time.
  */
 export class ChatStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props: ChatStackProps) {
@@ -387,15 +401,109 @@ export class ChatStack extends cdk.Stack {
       cors: {
         allowedOrigins: ['*'],
         allowedMethods: [lambda.HttpMethod.POST, lambda.HttpMethod.GET],
-        allowedHeaders: ['content-type', 'x-demo-key'],
+        allowedHeaders: ['content-type', 'x-demo-key', 'authorization'],
       },
     });
 
     // -----------------------------------------------------------------------
-    // 5. Outputs.
+    // 5. Hosted chat page: S3 + CloudFront, sign-in with Cognito.
+    // -----------------------------------------------------------------------
+    const webBucket = new s3.Bucket(this, 'ChatWebBucket', {
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+      enforceSSL: true,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      autoDeleteObjects: true,
+    });
+    const distribution = new cloudfront.Distribution(this, 'ChatWebDistribution', {
+      comment: `${prefix} chat page`,
+      defaultRootObject: 'index.html',
+      priceClass: cloudfront.PriceClass.PRICE_CLASS_200,
+      defaultBehavior: {
+        origin: origins.S3BucketOrigin.withOriginAccessControl(webBucket),
+        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        responseHeadersPolicy: cloudfront.ResponseHeadersPolicy.SECURITY_HEADERS,
+      },
+    });
+    const webUrl = `https://${distribution.distributionDomainName}/`;
+
+    const userPool = new cognito.UserPool(this, 'ChatUserPool', {
+      userPoolName: `${prefix}-chat`,
+      selfSignUpEnabled: false,
+      signInAliases: { email: true },
+      mfa: cognito.Mfa.REQUIRED,
+      mfaSecondFactor: { sms: false, otp: true },
+      passwordPolicy: {
+        minLength: 12,
+        requireLowercase: true,
+        requireUppercase: true,
+        requireDigits: true,
+        requireSymbols: true,
+      },
+      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+    const userPoolDomain = userPool.addDomain('ChatUserPoolDomain', {
+      cognitoDomain: { domainPrefix: `${prefix}-chat-${account}` },
+    });
+    const userPoolClient = userPool.addClient('ChatWebClient', {
+      userPoolClientName: `${prefix}-chat-web`,
+      generateSecret: false,
+      authFlows: { userSrp: true },
+      oAuth: {
+        flows: { authorizationCodeGrant: true },
+        // COGNITO_ADMIN (aws.cognito.signin.user.admin) lets the API check
+        // the access token with GetUser.
+        scopes: [
+          cognito.OAuthScope.OPENID,
+          cognito.OAuthScope.EMAIL,
+          cognito.OAuthScope.COGNITO_ADMIN,
+        ],
+        callbackUrls: [webUrl],
+        logoutUrls: [webUrl],
+      },
+      supportedIdentityProviders: [cognito.UserPoolClientIdentityProvider.COGNITO],
+      accessTokenValidity: cdk.Duration.minutes(60),
+      idTokenValidity: cdk.Duration.minutes(60),
+      refreshTokenValidity: cdk.Duration.days(30),
+      preventUserExistenceErrors: true,
+      enableTokenRevocation: true,
+    });
+    chatFn.addEnvironment('CHAT_USER_POOL_ID', userPool.userPoolId);
+    chatFn.addEnvironment('CHAT_USER_POOL_CLIENT_ID', userPoolClient.userPoolClientId);
+
+    // The page is built by CI (`npm run build:hosted` in chat-ui) before this
+    // stack deploys; a plain synth (CDK CI, local) skips the upload.
+    const hostedBuild = path.resolve('..', 'chat-ui', 'dist-hosted');
+    if (fs.existsSync(path.join(hostedBuild, 'index.html'))) {
+      new s3deploy.BucketDeployment(this, 'ChatWebDeployment', {
+        destinationBucket: webBucket,
+        sources: [
+          s3deploy.Source.asset(hostedBuild),
+          s3deploy.Source.jsonData('config.json', {
+            chatEndpoint: fnUrl.url,
+            authDomain: `${userPoolDomain.domainName}.auth.${this.region}.amazoncognito.com`,
+            clientId: userPoolClient.userPoolClientId,
+          }),
+        ],
+        distribution,
+        distributionPaths: ['/*'],
+      });
+    } else {
+      cdk.Annotations.of(this).addWarningV2(
+        'chat:hosted-page-not-built',
+        'chat-ui/dist-hosted is missing (run `npm run build:hosted` in chat-ui): ' +
+          'the hosted chat page is not uploaded.',
+      );
+    }
+
+    // -----------------------------------------------------------------------
+    // 6. Outputs.
     // -----------------------------------------------------------------------
     new cdk.CfnOutput(this, 'ChatApiUrl', { value: fnUrl.url });
     new cdk.CfnOutput(this, 'ChatDemoKeySecretArn', { value: demoKey.secretArn });
+    new cdk.CfnOutput(this, 'ChatWebUrl', { value: webUrl });
+    new cdk.CfnOutput(this, 'ChatUserPoolId', { value: userPool.userPoolId });
     new cdk.CfnOutput(this, 'ChatEscalationFlowArn', {
       value: chatEscalationFlow.attrContactFlowArn,
     });

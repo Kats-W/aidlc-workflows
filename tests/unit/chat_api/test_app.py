@@ -280,6 +280,63 @@ def test_chat_requires_demo_key_when_configured(monkeypatch: pytest.MonkeyPatch)
     assert authorized.status_code == 200
 
 
+class _FakeVerifier:
+    def __init__(self, valid: set[str]) -> None:
+        self.valid = valid
+        self.checked: list[str] = []
+
+    def verify(self, token: str) -> bool:
+        self.checked.append(token)
+        return token in self.valid
+
+
+def test_chat_lets_in_a_signed_in_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEMO_API_KEY", "secret")
+    verifier = _FakeVerifier({"good"})
+    monkeypatch.setattr(app_module, "make_token_verifier", lambda: verifier)
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=_FakeBedrock(["ok"]))
+    with TestClient(app) as client:
+        good = client.post(
+            "/chat", json={"message": "金利"}, headers={"authorization": "Bearer good"}
+        )
+        bad = client.post(
+            "/chat", json={"message": "金利"}, headers={"authorization": "Bearer forged"}
+        )
+        no_scheme = client.post(
+            "/chat", json={"message": "金利"}, headers={"authorization": "good"}
+        )
+        demo = client.post("/chat", json={"message": "金利"}, headers={"x-demo-key": "secret"})
+        wrong_demo = client.post(
+            "/chat", json={"message": "金利"}, headers={"x-demo-key": "secre"}
+        )
+    assert good.status_code == 200
+    assert bad.status_code == 401
+    assert no_scheme.status_code == 401
+    assert demo.status_code == 200
+    assert wrong_demo.status_code == 401
+    assert verifier.checked == ["good", "forged"]
+
+
+def test_chat_requires_sign_in_with_only_a_user_pool(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DEMO_API_KEY", raising=False)
+    monkeypatch.setattr(app_module, "make_token_verifier", lambda: _FakeVerifier({"good"}))
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=_FakeBedrock(["ok"]))
+    with TestClient(app) as client:
+        anonymous = client.post("/chat", json={"message": "金利"})
+        empty_key = client.post("/chat", json={"message": "金利"}, headers={"x-demo-key": ""})
+        escalate = client.post("/escalate", json={"requestId": RID})
+    assert anonymous.status_code == 401
+    assert empty_key.status_code == 401
+    assert escalate.status_code == 401
+
+
+def test_make_token_verifier_needs_both_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(app_module, "_token_verifier", None)
+    monkeypatch.setenv("CHAT_USER_POOL_ID", "ap-northeast-1_abc")
+    monkeypatch.delenv("CHAT_USER_POOL_CLIENT_ID", raising=False)
+    assert app_module.make_token_verifier() is None
+
+
 def test_health_ok(monkeypatch: pytest.MonkeyPatch) -> None:
     _install(monkeypatch, hits=[_hit(0.9)], bedrock=_FakeBedrock([]))
     with TestClient(app) as client:
