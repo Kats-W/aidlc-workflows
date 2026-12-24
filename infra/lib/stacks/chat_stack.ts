@@ -509,6 +509,10 @@ export class ChatStack extends cdk.Stack {
       accessTokenValidity: cdk.Duration.minutes(60),
       idTokenValidity: cdk.Duration.minutes(60),
       refreshTokenValidity: cdk.Duration.days(30),
+      // The first sign-in changes the password and registers the
+      // authenticator app in one session; the 3-minute default ran out
+      // mid-way and silently dropped the new password. 15 is the maximum.
+      authSessionValidity: cdk.Duration.minutes(15),
       preventUserExistenceErrors: true,
       enableTokenRevocation: true,
     });
