@@ -456,7 +456,11 @@ export class ChatStack extends cdk.Stack {
                 "img-src 'self' data:",
                 [
                   "connect-src 'self'",
-                  fnUrl.url,
+                  // Any Function URL in the region, not this one's own: the
+                  // Lambda refers to the user pool client, which refers to
+                  // this distribution, so naming the URL here would make a
+                  // dependency cycle.
+                  `https://*.lambda-url.${this.region}.on.aws`,
                   `https://${authHost}`,
                   `https://participant.connect.${this.region}.amazonaws.com`,
                   `wss://*.transport.connect.${this.region}.amazonaws.com`,
