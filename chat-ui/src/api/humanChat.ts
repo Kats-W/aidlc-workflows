@@ -25,6 +25,8 @@
 //     accepts the requestId the contact was started with), so no
 //     customer-less chat is left in the queue.
 
+import { apiEndpoint, apiHeaders } from './runtime';
+
 export interface HumanMessage {
   role: 'agent' | 'system';
   text: string;
@@ -42,8 +44,6 @@ export interface HumanChatCallbacks {
   onSettled?: () => void;
 }
 
-const ENDPOINT = (import.meta.env.VITE_CHAT_ENDPOINT ?? '').replace(/\/$/, '');
-const DEMO_KEY = import.meta.env.VITE_DEMO_KEY ?? '';
 
 const EVENT_PREFIX = 'application/vnd.amazonaws.connect.event.';
 
@@ -60,10 +60,7 @@ const STABLE_MS = 30_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function demoHeaders(): Record<string, string> {
-  return {
-    'content-type': 'application/json',
-    ...(DEMO_KEY ? { 'x-demo-key': DEMO_KEY } : {}),
-  };
+  return apiHeaders();
 }
 
 interface ChatItem {
@@ -112,7 +109,7 @@ export class HumanChatSession {
   async start(sessionId: string): Promise<void> {
     let escalated: { participantToken: string; contactId: string; region: string };
     try {
-      if (!ENDPOINT) throw new Error('VITE_CHAT_ENDPOINT が設定されていません');
+      if (!apiEndpoint()) throw new Error('VITE_CHAT_ENDPOINT が設定されていません');
       escalated = await this.escalate(sessionId);
       if (!escalated.participantToken) throw new Error('接続情報を取得できませんでした');
     } catch (e) {
@@ -153,7 +150,7 @@ export class HumanChatSession {
     sessionId: string,
   ): Promise<{ participantToken: string; contactId: string; region: string }> {
     const attempt = async () => {
-      const res = await fetch(`${ENDPOINT}/escalate`, {
+      const res = await fetch(`${apiEndpoint()}/escalate`, {
         method: 'POST',
         headers: demoHeaders(),
         body: JSON.stringify({ sessionId, requestId: this.requestId }),
@@ -422,7 +419,7 @@ export class HumanChatSession {
     if (!this.contactId) return;
     for (let attempt = 0; attempt < (retry ? 2 : 1); attempt++) {
       try {
-        const res = await fetch(`${ENDPOINT}/escalate/cancel`, {
+        const res = await fetch(`${apiEndpoint()}/escalate/cancel`, {
           method: 'POST',
           headers: demoHeaders(),
           body: JSON.stringify({ contactId: this.contactId, requestId: this.requestId }),

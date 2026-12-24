@@ -7,6 +7,8 @@
 //   event: done    -> { hit }    (stream complete)
 //   event: error   -> message
 
+import { apiEndpoint, apiHeaders } from './runtime';
+
 export interface Source {
   url: string;
   title: string;
@@ -19,8 +21,6 @@ export interface ChatCallbacks {
   onError?: (message: string) => void;
 }
 
-const ENDPOINT = (import.meta.env.VITE_CHAT_ENDPOINT ?? '').replace(/\/$/, '');
-const DEMO_KEY = import.meta.env.VITE_DEMO_KEY ?? '';
 
 export async function streamChat(
   message: string,
@@ -28,18 +28,16 @@ export async function streamChat(
   cb: ChatCallbacks,
   signal?: AbortSignal,
 ): Promise<void> {
-  if (!ENDPOINT) {
+  const endpoint = apiEndpoint();
+  if (!endpoint) {
     cb.onError?.('VITE_CHAT_ENDPOINT が設定されていません');
     return;
   }
   let res: Response;
   try {
-    res = await fetch(`${ENDPOINT}/chat`, {
+    res = await fetch(`${endpoint}/chat`, {
       method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(DEMO_KEY ? { 'x-demo-key': DEMO_KEY } : {}),
-      },
+      headers: apiHeaders(),
       body: JSON.stringify({ message, sessionId }),
       signal,
     });
@@ -48,6 +46,10 @@ export async function streamChat(
     return;
   }
 
+  if (res.status === 401) {
+    cb.onError?.('ログインの有効期限が切れました。ページを再読み込みしてください');
+    return;
+  }
   if (!res.ok || !res.body) {
     cb.onError?.(`サーバエラー (HTTP ${res.status})`);
     return;

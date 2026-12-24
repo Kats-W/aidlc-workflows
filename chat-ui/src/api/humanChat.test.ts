@@ -1,7 +1,13 @@
 // State-machine tests for HumanChatSession (escalation, reconnect, leave/cancel).
 // fetch, WebSocket and timers are fakes: each test drives the network by hand.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HumanChatSession, type HumanChatCallbacks } from './humanChat';
+import { initRuntime } from './runtime';
+
+// Local-development mode: endpoint and demo key from the VITE_* test env.
+beforeAll(async () => {
+  await initRuntime();
+});
 
 // --- fake WebSocket -----------------------------------------------------------
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { streamChat, type Source } from './api/chatClient';
 import { HumanChatSession } from './api/humanChat';
+import { isHosted, signOut } from './api/runtime';
 import { remarkPlugins } from './markdown';
 
 interface Message {
@@ -26,6 +27,7 @@ export function App() {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [humanMode, setHumanMode] = useState<HumanMode>('none');
+  const [signingOut, setSigningOut] = useState(false);
   const sessionId = useRef<string>(crypto.randomUUID());
   const humanSession = useRef<HumanChatSession | null>(null);
   /** Every hand-off whose leave/cancel has not settled yet, including one
@@ -156,6 +158,25 @@ export function App() {
             disabled={humanMode === 'connecting' || busy}
           >
             {humanMode === 'connecting' ? '接続中…' : 'オペレーターに相談'}
+          </button>
+        )}
+        {isHosted() && (
+          <button
+            className="signout"
+            disabled={humanMode !== 'none' || signingOut}
+            onClick={async () => {
+              setSigningOut(true);
+              if (!(await signOut())) {
+                setSigningOut(false);
+                append({
+                  role: 'system',
+                  text: 'ログアウトできませんでした。もう一度お試しください',
+                  error: true,
+                });
+              }
+            }}
+          >
+            ログアウト
           </button>
         )}
       </header>

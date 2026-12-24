@@ -349,3 +349,20 @@ body {
   text-align: center;
   background: #fff;
 }
+
+.signout {
+  background: none;
+  border: none;
+  color: var(--muted, #666);
+  font-size: 12px;
+  text-decoration: underline;
+  cursor: pointer;
+  padding: 4px;
+}
+
+.signin-error {
+  max-width: 420px;
+  margin: 80px auto;
+  padding: 0 20px;
+  text-align: center;
+}
