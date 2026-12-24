@@ -415,6 +415,27 @@ export class ChatStack extends cdk.Stack {
       removalPolicy: cdk.RemovalPolicy.DESTROY,
       autoDeleteObjects: true,
     });
+    const userPool = new cognito.UserPool(this, 'ChatUserPool', {
+      userPoolName: `${prefix}-chat`,
+      selfSignUpEnabled: false,
+      signInAliases: { email: true },
+      mfa: cognito.Mfa.REQUIRED,
+      mfaSecondFactor: { sms: false, otp: true },
+      passwordPolicy: {
+        minLength: 12,
+        requireLowercase: true,
+        requireUppercase: true,
+        requireDigits: true,
+        requireSymbols: true,
+      },
+      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+    const userPoolDomain = userPool.addDomain('ChatUserPoolDomain', {
+      cognitoDomain: { domainPrefix: `${prefix}-chat-${account}` },
+    });
+    const authHost = `${userPoolDomain.domainName}.auth.${this.region}.amazoncognito.com`;
+
     const distribution = new cloudfront.Distribution(this, 'ChatWebDistribution', {
       comment: `${prefix} chat page`,
       defaultRootObject: 'index.html',
@@ -435,8 +456,8 @@ export class ChatStack extends cdk.Stack {
                 "img-src 'self' data:",
                 [
                   "connect-src 'self'",
-                  `https://*.lambda-url.${this.region}.on.aws`,
-                  `https://*.auth.${this.region}.amazoncognito.com`,
+                  fnUrl.url,
+                  `https://${authHost}`,
                   `https://participant.connect.${this.region}.amazonaws.com`,
                   `wss://*.transport.connect.${this.region}.amazonaws.com`,
                 ].join(' '),
@@ -464,25 +485,6 @@ export class ChatStack extends cdk.Stack {
     });
     const webUrl = `https://${distribution.distributionDomainName}/`;
 
-    const userPool = new cognito.UserPool(this, 'ChatUserPool', {
-      userPoolName: `${prefix}-chat`,
-      selfSignUpEnabled: false,
-      signInAliases: { email: true },
-      mfa: cognito.Mfa.REQUIRED,
-      mfaSecondFactor: { sms: false, otp: true },
-      passwordPolicy: {
-        minLength: 12,
-        requireLowercase: true,
-        requireUppercase: true,
-        requireDigits: true,
-        requireSymbols: true,
-      },
-      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
-      removalPolicy: cdk.RemovalPolicy.RETAIN,
-    });
-    const userPoolDomain = userPool.addDomain('ChatUserPoolDomain', {
-      cognitoDomain: { domainPrefix: `${prefix}-chat-${account}` },
-    });
     const userPoolClient = userPool.addClient('ChatWebClient', {
       userPoolClientName: `${prefix}-chat-web`,
       generateSecret: false,
@@ -525,7 +527,7 @@ export class ChatStack extends cdk.Stack {
           s3deploy.Source.asset(hostedBuild),
           s3deploy.Source.jsonData('config.json', {
             chatEndpoint: fnUrl.url,
-            authDomain: `${userPoolDomain.domainName}.auth.${this.region}.amazoncognito.com`,
+            authDomain: authHost,
             clientId: userPoolClient.userPoolClientId,
           }),
         ],

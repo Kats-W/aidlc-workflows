@@ -193,6 +193,7 @@ export async function signOut(): Promise<boolean> {
         method: 'POST',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
         body: new URLSearchParams({ token: refreshToken, client_id: hosted.clientId }),
+        signal: AbortSignal.timeout(10_000),
       });
       if (!res.ok) return false;
     } catch {
