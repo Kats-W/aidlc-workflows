@@ -54,6 +54,10 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: npm ci
+      # A stand-in for the hosted chat page, so the synth covers the Chat
+      # stack's page upload too (the real page is built in the deploy job).
+      - name: Stand-in hosted chat page
+        run: mkdir -p ../chat-ui/dist-hosted && echo '<!doctype html>' > ../chat-ui/dist-hosted/index.html
       - run: npx cdk synth --context env=dev 2>&1
       - name: Check Lambda Node.js runtimes
         run: npm run check:runtimes
@@ -153,7 +157,7 @@ jobs:
           npm ci
           npm run build:hosted
       - name: Deploy Chat
-        run: npx cdk deploy AuJibunBank-dev-Chat --context env=dev --require-approval never
+        run: npx cdk deploy AuJibunBank-dev-Chat --context env=dev --context requireChatPage=true --require-approval never
       - name: Comment deploy result on merged PR
         if: always()
         env:

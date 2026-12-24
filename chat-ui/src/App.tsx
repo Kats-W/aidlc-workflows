@@ -160,7 +160,7 @@ export function App() {
           </button>
         )}
         {isHosted() && (
-          <button className="signout" onClick={signOut} disabled={humanMode !== 'none'}>
+          <button className="signout" onClick={() => void signOut()} disabled={humanMode !== 'none'}>
             ログアウト
           </button>
         )}

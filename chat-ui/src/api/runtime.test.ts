@@ -25,6 +25,8 @@ let assigned: string[];
 let replaced: string[];
 let tokenBodies: URLSearchParams[];
 let tokenStatus: number;
+let tokenNetworkError: boolean;
+let revoked: URLSearchParams[];
 
 function setUrl(href: string): void {
   const url = new URL(href);
@@ -44,6 +46,8 @@ beforeEach(() => {
   replaced = [];
   tokenBodies = [];
   tokenStatus = 200;
+  tokenNetworkError = false;
+  revoked = [];
   vi.stubEnv('VITE_CHAT_ENDPOINT', '');
   vi.stubEnv('VITE_DEMO_KEY', '');
   vi.stubGlobal('localStorage', new MemoryStorage());
@@ -53,7 +57,12 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/config.json') return new Response(JSON.stringify(CONFIG));
+      if (url === 'https://auth.example/oauth2/revoke') {
+        revoked.push(new URLSearchParams(String(init?.body)));
+        return new Response('');
+      }
       if (url === 'https://auth.example/oauth2/token') {
+        if (tokenNetworkError) throw new TypeError('Failed to fetch');
         tokenBodies.push(new URLSearchParams(String(init?.body)));
         return new Response(
           JSON.stringify({ access_token: 'access-1', refresh_token: 'refresh-1', expires_in: 3600 }),
@@ -148,5 +157,49 @@ describe('hosted sign-in', () => {
     expect(await rt.initRuntime()).toBe(false);
     expect(assigned[0]).toContain('/oauth2/authorize');
     expect(localStorage.getItem('chat.tokens')).toBeNull();
+  });
+
+  it('keeps the tokens when a refresh fails on the network', async () => {
+    localStorage.setItem(
+      'chat.tokens',
+      JSON.stringify({
+        accessToken: 'still-valid',
+        refreshToken: 'refresh-0',
+        expiresAt: Date.now() + 60_000,
+      }),
+    );
+    tokenNetworkError = true;
+    const rt = await load();
+    expect(await rt.initRuntime()).toBe(true);
+    expect(rt.apiHeaders().authorization).toBe('Bearer still-valid');
+    expect(localStorage.getItem('chat.tokens')).not.toBeNull();
+    expect(assigned).toEqual([]);
+  });
+
+  it('ignores an error redirect that is not the answer to our sign-in', async () => {
+    let rt = await load();
+    await rt.initRuntime();
+    const state = sessionStorage.getItem('chat.pkce.state');
+    assigned = [];
+
+    setUrl('https://chat.example/?error=access_denied&state=forged');
+    rt = await load();
+    expect(await rt.initRuntime()).toBe(false); // starts a fresh sign-in
+    expect(replaced).toEqual(['/']);
+    expect(state).not.toBeNull();
+  });
+
+  it('revokes the refresh token on sign-out', async () => {
+    localStorage.setItem(
+      'chat.tokens',
+      JSON.stringify({ accessToken: 'a', refreshToken: 'refresh-9', expiresAt: Date.now() + 3600_000 }),
+    );
+    const rt = await load();
+    await rt.initRuntime();
+    await rt.signOut();
+    expect(revoked[0].get('token')).toBe('refresh-9');
+    expect(revoked[0].get('client_id')).toBe('client-1');
+    expect(localStorage.getItem('chat.tokens')).toBeNull();
+    expect(assigned[0]).toContain('https://auth.example/logout?');
   });
 });

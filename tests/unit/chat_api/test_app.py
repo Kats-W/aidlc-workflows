@@ -330,11 +330,15 @@ def test_chat_requires_sign_in_with_only_a_user_pool(monkeypatch: pytest.MonkeyP
     assert escalate.status_code == 401
 
 
-def test_make_token_verifier_needs_both_ids(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_half_configured_sign_in_closes_the_api(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(app_module, "_token_verifier", None)
+    monkeypatch.delenv("DEMO_API_KEY", raising=False)
     monkeypatch.setenv("CHAT_USER_POOL_ID", "ap-northeast-1_abc")
     monkeypatch.delenv("CHAT_USER_POOL_CLIENT_ID", raising=False)
-    assert app_module.make_token_verifier() is None
+    _install(monkeypatch, hits=[_hit(0.9)], bedrock=_FakeBedrock(["ok"]))
+    with TestClient(app) as client:
+        resp = client.post("/chat", json={"message": "金利"})
+    assert resp.status_code == 401
 
 
 def test_health_ok(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -165,11 +165,18 @@ _token_verifier: CognitoTokenVerifier | None = None
 
 
 def make_token_verifier() -> CognitoTokenVerifier | None:
-    """The hosted page's sign-in check, or ``None`` when no user pool is set."""
+    """The hosted page's sign-in check, or ``None`` when no user pool is set.
+
+    Raises :class:`HTTPException` (401) when only one of the two ids is set:
+    a half-configured sign-in must not leave the API open.
+    """
     global _token_verifier
     pool_id = os.environ.get("CHAT_USER_POOL_ID", "")
     client_id = os.environ.get("CHAT_USER_POOL_CLIENT_ID", "")
-    if not pool_id or not client_id:
+    if bool(pool_id) != bool(client_id):
+        logger.error("CHAT_USER_POOL_ID and CHAT_USER_POOL_CLIENT_ID must be set together")
+        raise HTTPException(status_code=401, detail="sign-in is misconfigured")
+    if not pool_id:
         return None
     if _token_verifier is None:
         _token_verifier = CognitoTokenVerifier(pool_id, client_id)

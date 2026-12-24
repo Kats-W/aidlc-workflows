@@ -422,7 +422,38 @@ export class ChatStack extends cdk.Stack {
       defaultBehavior: {
         origin: origins.S3BucketOrigin.withOriginAccessControl(webBucket),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
-        responseHeadersPolicy: cloudfront.ResponseHeadersPolicy.SECURITY_HEADERS,
+        responseHeadersPolicy: new cloudfront.ResponseHeadersPolicy(this, 'ChatWebHeaders', {
+          securityHeadersBehavior: {
+            // Scripts only from the page itself: an injected script cannot run
+            // and read the tokens. The API, Cognito and the Connect operator
+            // chat (participant API + websocket) are reached over https/wss.
+            contentSecurityPolicy: {
+              contentSecurityPolicy: [
+                "default-src 'self'",
+                "script-src 'self'",
+                "style-src 'self' 'unsafe-inline'",
+                "img-src 'self' data:",
+                "connect-src 'self' https: wss:",
+                "object-src 'none'",
+                "base-uri 'self'",
+                "form-action 'self'",
+                "frame-ancestors 'none'",
+              ].join('; '),
+              override: true,
+            },
+            contentTypeOptions: { override: true },
+            frameOptions: { frameOption: cloudfront.HeadersFrameOption.DENY, override: true },
+            referrerPolicy: {
+              referrerPolicy: cloudfront.HeadersReferrerPolicy.STRICT_ORIGIN_WHEN_CROSS_ORIGIN,
+              override: true,
+            },
+            strictTransportSecurity: {
+              accessControlMaxAge: cdk.Duration.days(365),
+              includeSubdomains: true,
+              override: true,
+            },
+          },
+        }),
       },
     });
     const webUrl = `https://${distribution.distributionDomainName}/`;
@@ -473,9 +504,15 @@ export class ChatStack extends cdk.Stack {
     chatFn.addEnvironment('CHAT_USER_POOL_CLIENT_ID', userPoolClient.userPoolClientId);
 
     // The page is built by CI (`npm run build:hosted` in chat-ui) before this
-    // stack deploys; a plain synth (CDK CI, local) skips the upload.
+    // stack deploys; a plain synth (local) skips the upload. The deploy passes
+    // --context requireChatPage=true, so a missing build fails it instead of
+    // shipping an empty site.
     const hostedBuild = path.resolve('..', 'chat-ui', 'dist-hosted');
-    if (fs.existsSync(path.join(hostedBuild, 'index.html'))) {
+    const pageBuilt = fs.existsSync(path.join(hostedBuild, 'index.html'));
+    if (!pageBuilt && this.node.tryGetContext('requireChatPage') === 'true') {
+      throw new Error('chat-ui/dist-hosted is missing: run `npm run build:hosted` in chat-ui');
+    }
+    if (pageBuilt) {
       new s3deploy.BucketDeployment(this, 'ChatWebDeployment', {
         destinationBucket: webBucket,
         sources: [

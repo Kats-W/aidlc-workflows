@@ -4,6 +4,15 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+// build:hosted reads env files from hosted-env/: it must hold none.
+const envFiles = readdirSync(new URL('../hosted-env/', import.meta.url)).filter(
+  (f) => f !== 'README.md',
+);
+if (envFiles.length > 0) {
+  console.error(`hosted-env/ must stay empty, found: ${envFiles.join(', ')}`);
+  process.exit(1);
+}
+
 const dir = new URL('../dist-hosted/', import.meta.url).pathname;
 const files = readdirSync(dir, { recursive: true })
   .map(String)

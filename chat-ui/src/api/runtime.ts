@@ -30,6 +30,8 @@ const VERIFIER_KEY = 'chat.pkce.verifier';
 const STATE_KEY = 'chat.pkce.state';
 /** Refresh this long before the access token expires. */
 const REFRESH_MARGIN_MS = 5 * 60_000;
+/** Wait before trying again after a refresh that failed on the network. */
+const REFRESH_RETRY_MS = 60_000;
 const SCOPES = 'openid email aws.cognito.signin.user.admin';
 
 let endpoint = '';
@@ -98,6 +100,10 @@ function loadTokens(): Tokens | null {
   }
 }
 
+/** The token endpoint turned the request down (as opposed to a network
+ *  failure or a server error, which may pass). */
+class TokenRejected extends Error {}
+
 async function tokenRequest(body: Record<string, string>): Promise<Record<string, unknown>> {
   if (!hosted) throw new Error('not hosted');
   const res = await fetch(`https://${hosted.authDomain}/oauth2/token`, {
@@ -105,6 +111,9 @@ async function tokenRequest(body: Record<string, string>): Promise<Record<string
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: hosted.clientId, ...body }),
   });
+  if (res.status >= 400 && res.status < 500) {
+    throw new TokenRejected(`token endpoint HTTP ${res.status}`);
+  }
   if (!res.ok) throw new Error(`token endpoint HTTP ${res.status}`);
   return (await res.json()) as Record<string, unknown>;
 }
@@ -117,6 +126,11 @@ function tokensFrom(json: Record<string, unknown>, refreshToken?: string): Token
   return { accessToken: access, refreshToken: refreshed, expiresAt: Date.now() + expiresIn * 1000 };
 }
 
+/**
+ * Renew the access token. Only a refresh token the server turns down signs the
+ * user out; on a network failure or a server error the tokens are kept and
+ * the refresh is tried again shortly (a phone briefly offline stays signed in).
+ */
 async function refresh(): Promise<boolean> {
   if (!tokens) return false;
   try {
@@ -126,9 +140,14 @@ async function refresh(): Promise<boolean> {
     });
     saveTokens(tokensFrom(json, tokens.refreshToken));
     return true;
-  } catch {
-    saveTokens(null);
-    return false;
+  } catch (e) {
+    if (e instanceof TokenRejected) {
+      saveTokens(null);
+      return false;
+    }
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => void refresh(), REFRESH_RETRY_MS);
+    return tokens.expiresAt > Date.now();
   }
 }
 
@@ -151,10 +170,22 @@ export async function signIn(): Promise<void> {
   window.location.assign(`https://${hosted.authDomain}/oauth2/authorize?${params}`);
 }
 
-/** Forget the tokens and end the Cognito session. */
-export function signOut(): void {
+/** Revoke the refresh token, forget the tokens and end the Cognito session. */
+export async function signOut(): Promise<void> {
+  const refreshToken = tokens?.refreshToken;
   saveTokens(null);
   if (!hosted) return;
+  if (refreshToken) {
+    try {
+      await fetch(`https://${hosted.authDomain}/oauth2/revoke`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ token: refreshToken, client_id: hosted.clientId }),
+      });
+    } catch {
+      // Signing out locally and at Cognito below still ends this session.
+    }
+  }
   const params = new URLSearchParams({ client_id: hosted.clientId, logout_uri: redirectUri() });
   window.location.assign(`https://${hosted.authDomain}/logout?${params}`);
 }
@@ -172,6 +203,12 @@ async function completeSignIn(): Promise<void> {
   if (!code && !error) return;
   const verifier = sessionStorage.getItem(VERIFIER_KEY);
   const expected = sessionStorage.getItem(STATE_KEY);
+  if (error && (!state || state !== expected)) {
+    // Not the answer to our sign-in (e.g. a crafted link): ignore it and keep
+    // any sign-in in progress.
+    window.history.replaceState(null, '', url.pathname);
+    return;
+  }
   sessionStorage.removeItem(VERIFIER_KEY);
   sessionStorage.removeItem(STATE_KEY);
   window.history.replaceState(null, '', url.pathname);
