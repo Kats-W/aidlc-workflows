@@ -11,7 +11,9 @@ permissions: {}
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer run replaces an older one, except on main: there the run deploys
+  # dev, and cancelling it would stop a deploy halfway.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   markdownlint:
@@ -85,6 +87,13 @@ jobs:
     runs-on: ubuntu-latest
     needs: [python-ci, cdk-ci, chat-ui-ci]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    # One dev deploy at a time, whatever started it: the workflow's group keys
+    # on the event, so a merge's push run and a manual run would otherwise
+    # update the same stacks at once and one fails mid-update. A queued deploy
+    # waits; it is not cancelled, so a deploy never stops halfway.
+    concurrency:
+      group: cdk-deploy-dev
+      cancel-in-progress: false
     permissions:
       id-token: write
       contents: read
