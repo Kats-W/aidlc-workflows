@@ -240,6 +240,7 @@ async def _answer(
             allow_clarifying=may_ask,
             escalation_hint=True,
             no_questions=not may_ask,
+            cite_sources=True,
         )
     ]
     text = "".join(parts)
@@ -288,7 +289,9 @@ async def _run_chat(
         if not usable:
             row.update(fallback=True, answer="(fallback)", sources=[], context="")
             return row
-        chunks = [{"text": h.text, "source_url": h.source_url} for h in usable]
+        chunks = [
+            {"text": h.text, "source_url": h.source_url, "title": h.title or ""} for h in usable
+        ]
         may_ask = not never_ask and clarified < MAX_CLARIFICATIONS
         text, asked = await _answer(bedrock, message, chunks, history_text, may_ask)
         if not asked:

@@ -333,6 +333,28 @@ def test_escalation_hint_is_exempt_from_the_no_added_steps_rule() -> None:
     assert "『参考情報に書かれていない手順を補わない』ルールの唯一の例外" in prompt
 
 
+def test_build_prompt_gives_titles_and_urls_only_when_citing() -> None:
+    chunks = [
+        {
+            "text": "借り換えの流れ",
+            "source_url": "https://x/refinance",
+            "title": "お借換え\nの流れ",
+        },
+        {"text": "URL のない資料", "source_url": ""},
+    ]
+    plain = BedrockClient._build_prompt("申し込みページのURLは", chunks, history_text="")
+    assert "https://x/refinance" not in plain
+    assert "ページ・URL の案内" not in plain
+
+    cited = BedrockClient._build_prompt(
+        "申し込みページのURLは", chunks, history_text="", cite_sources=True
+    )
+    assert "[参考1] (ページ名: お借換え の流れ / URL: https://x/refinance) 借り換えの流れ" in cited
+    assert "[参考2] URL のない資料" in cited
+    assert "一字一句そのまま" in cited
+    assert "回答に URL を書かない" in cited
+
+
 def test_build_prompt_forbids_questions_only_past_the_limit() -> None:
     asking = BedrockClient._build_prompt("q", _CHUNKS, history_text="", allow_clarifying=True)
     assert "確認質問をしない" not in asking

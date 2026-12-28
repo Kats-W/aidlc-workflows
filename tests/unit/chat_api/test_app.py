@@ -113,8 +113,11 @@ class _FakeBedrock:
         allow_clarifying: bool = False,
         escalation_hint: bool = False,
         no_questions: bool = False,
+        cite_sources: bool = False,
     ) -> AsyncIterator[str]:
         self.answered = True
+        self.cite_sources = cite_sources
+        self.chunks = chunks
         self.allow_clarifying = allow_clarifying
         self.no_questions = no_questions
         self.escalation_hint = escalation_hint
@@ -220,6 +223,9 @@ def test_chat_condenses_followup_before_retrieval(
     # customers to the operator hand-off button.
     assert bedrock.allow_clarifying is True
     assert bedrock.escalation_hint is True
+    # The page title and URL reach the model so it can name a page.
+    assert bedrock.cite_sources is True
+    assert {"source_url", "title"} <= set(bedrock.chunks[0])
 
 
 def test_chat_first_turn_embeds_message_unchanged(

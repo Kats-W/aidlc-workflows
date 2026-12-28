@@ -549,6 +549,7 @@ class BedrockClient:
         allow_clarifying: bool = False,
         escalation_hint: bool = False,
         no_questions: bool = False,
+        cite_sources: bool = False,
     ) -> AsyncIterator[str]:
         """Yield Claude Haiku 4.5 answer text deltas over the retrieved context.
 
@@ -572,6 +573,10 @@ class BedrockClient:
                 :data:`MAX_CLARIFICATIONS` questions in a row), forbid asking
                 back: answer the likeliest case and only mention that others
                 exist. Ignored when ``allow_clarifying`` is set.
+            cite_sources: When ``True`` (the web chat, where links can be
+                clicked), give the model each reference's page title and URL
+                so it can name the page a customer asks for. The voice path
+                leaves this off: a URL cannot be read out.
 
         Raises:
             BedrockThrottledError: If Bedrock throttles the request (retryable).
@@ -587,6 +592,7 @@ class BedrockClient:
             allow_clarifying=allow_clarifying,
             escalation_hint=escalation_hint,
             no_questions=no_questions,
+            cite_sources=cite_sources,
         )
         payload = json.dumps(
             {
@@ -866,6 +872,15 @@ class BedrockClient:
         return list(seen)
 
     @staticmethod
+    def _source_line(chunk: dict[str, Any]) -> str:
+        """Return `` (ページ名: … / URL: …)`` for a chunk, or ``""`` without a URL."""
+        url = str(chunk.get("source_url") or "").strip()
+        if not url:
+            return ""
+        title = " ".join(str(chunk.get("title") or "").split())
+        return f" (ページ名: {title or '不明'} / URL: {url})"
+
+    @staticmethod
     def _build_prompt(
         query: str,
         context_chunks: list[dict[str, Any]],
@@ -874,6 +889,7 @@ class BedrockClient:
         allow_clarifying: bool = False,
         escalation_hint: bool = False,
         no_questions: bool = False,
+        cite_sources: bool = False,
         today: str | None = None,
     ) -> str:
         """Assemble the Japanese RAG prompt: history + references + question.
@@ -885,10 +901,16 @@ class BedrockClient:
         ``today`` (Japanese date string) defaults to the current JST date and
         lets the model check campaign periods against the actual current day;
         tests inject a fixed value.
+
+        ``cite_sources`` puts each reference's page title and URL in front of
+        its text, with a rule to give a URL only when asked and only one of
+        those: without them the model cannot answer "申し込みページのURLは?"
+        and says it has no information while the page is listed as a source.
         """
         today = today or _today_jst()
         references = "\n\n".join(
-            f"[参考{i + 1}] {str(c.get('text') or '').strip()}"
+            f"[参考{i + 1}]{BedrockClient._source_line(c) if cite_sources else ''} "
+            f"{str(c.get('text') or '').strip()}"
             for i, c in enumerate(context_chunks)
             if str(c.get("text") or "").strip()
         )
@@ -965,6 +987,20 @@ class BedrockClient:
                 "# 確認質問をしない\n"
                 "- お客さまに確認質問を返さない. ケースが分かれる場合は, "
                 "最もあてはまるケースで答え, ほかのケースがあることは一言添えるだけにする."
+            )
+        if cite_sources:
+            parts.append(
+                "# ページ・URL の案内\n"
+                "- 参考情報には, 各情報の出典ページの『ページ名』と『URL』が付いている.\n"
+                "- お客さまがページ・URL・リンク・申し込み先などを尋ねた場合は, "
+                "質問に合う参考情報の URL を, ページ名とともにそのまま示す. "
+                "URL は参考情報に書かれたものを一字一句そのまま使い, "
+                "書き換え・推測・組み立てをしない.\n"
+                "- 尋ねられたページそのものが参考情報にない場合は, そのページの URL は"
+                "ご案内できないと伝えたうえで, 関連するページがあればそれを示す. "
+                "『参考情報』という言葉は回答に出さない.\n"
+                "- ページや URL を尋ねられていない場合は, 回答に URL を書かない"
+                "(出典は画面に別に表示される)."
             )
         if history_text.strip():
             parts.append(f"# 過去の会話\n{history_text.strip()}")
