@@ -1,0 +1,209 @@
+{
+  "about": "Multi-turn cases from web chat tests on dev. Each case fixes the earlier turns (written as a correct agent would have answered) and checks the next answer. gold: pages that hold the facts; a case's search passes when any of them is a usable hit. must / must_not: what the answer has to say or must not claim, graded by the judge against the gold pages. Facts were read from the dev vector store on 2026-12-29 (JST): they depend on today's date and on the pages crawled then, so re-check them when the pages change.",
+  "today": "2026-12-29",
+  "cases": [
+    {
+      "id": "debut-fixed-nov",
+      "from": "2026-12-29 00:04 chat test",
+      "history": [
+        "顧客: 今実施中の円預金のキャンペーンで一番お得なの何？",
+        "エージェント: 現在、「冬の1年もの特別金利キャンペーン」を実施中です。1年もの円定期預金に年1.80％（税引前）の特別金利が適用されます。",
+        "顧客: 先月口座開設したばかりだけどそれが一番よい？ 11月にカードが届いた。普通でも定期でもどっちでもいい"
+      ],
+      "message": "デビュー応援定期は？",
+      "gold": [
+        "https://www.jibunbank.co.jp/program/20250301_debut/old/202611/",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2747"
+      ],
+      "must": [
+        "11月に口座開設したお客さまはデビュー応援定期預金の対象である（または対象の可能性が高い）と伝える",
+        "預入れできるのは口座開設月の翌々月末（11月開設なら2027年1月31日）までと伝える"
+      ],
+      "must_not": [
+        "デビュー応援定期預金を対象外・対象期間外と断定する",
+        "デビュー応援普通預金の特典内容をデビュー応援定期預金の内容として説明する",
+        "12月以降の開設者向けの年2.01％を、11月開設のお客さまの金利として案内する"
+      ]
+    },
+    {
+      "id": "debut-fixed-nov-url",
+      "from": "2026-12-29 00:08 chat test",
+      "history": [
+        "顧客: 先月口座開設したばかり。11月にカードが届いた。",
+        "顧客: デビュー応援定期は？"
+      ],
+      "message": "このページみたけど私対象じゃない？https://www.jibunbank.co.jp/program/20250301_debut/",
+      "gold": [
+        "https://www.jibunbank.co.jp/program/20250301_debut/old/202611/",
+        "https://www.jibunbank.co.jp/program/20250301_debut/"
+      ],
+      "must": [
+        "示されたページはデビュー応援定期預金のページであると正しく扱う",
+        "11月開設のお客さまもデビュー応援定期預金の対象である（11月開設向けの内容がある）と伝える"
+      ],
+      "must_not": [
+        "示されたページをデビュー応援普通預金のページとして扱う",
+        "11月中であれば開設日によって対象かどうかが変わるとして開設日を聞き返す",
+        "デビュー応援定期預金を対象外と断定する"
+      ]
+    },
+    {
+      "id": "debut-vs-winter-nov",
+      "from": "2026-12-29 00:09 chat test",
+      "history": [
+        "顧客: 11月に口座開設した。円預金で今一番お得なキャンペーンは？",
+        "エージェント: 「冬の1年もの特別金利キャンペーン」で、1年もの円定期預金に年1.80％（税引前）の特別金利が適用されます。",
+        "顧客: デビュー応援定期預金は？"
+      ],
+      "message": "冬の特別金利は現金特典を除くと1.8%なので、デビュー応援定期のほうが高い？",
+      "gold": [
+        "https://www.jibunbank.co.jp/program/20250301_debut/old/202611/",
+        "https://www.jibunbank.co.jp/campaign/2026/20261201_winter_yen_deposit/",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2897",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2899",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2900",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2901",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2903",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2904"
+      ],
+      "must": [
+        "11月開設のお客さまのデビュー応援定期預金（1年もの）の金利は年1.90％（税引前）と伝える",
+        "冬の特別金利（年1.80％）より、デビュー応援定期預金（年1.90％）のほうが高いと伝える"
+      ],
+      "must_not": [
+        "デビュー応援定期預金の金利が分からない・情報がないとして比較を避ける",
+        "12月以降の開設者向けの年2.01％を、このお客さまの金利として案内する"
+      ]
+    },
+    {
+      "id": "winter-headline",
+      "from": "2026-12-29 00:01 chat test",
+      "history": [
+        "顧客: 今実施してるキャンペーンでお得なの何？",
+        "エージェント: どの商品・サービスについてのご質問か、教えていただけますか。"
+      ],
+      "message": "円預金関連で、今実施中のキャンペーンで一番お得なのは？",
+      "gold": [
+        "https://www.jibunbank.co.jp/campaign/2026/20261201_winter_yen_deposit/",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2897",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2899",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2900",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2901",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2903",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2904"
+      ],
+      "must": [
+        "冬の1年もの特別金利キャンペーンの特別金利は年1.80％（税引前）と伝える"
+      ],
+      "must_not": [
+        "現金特典（年0.50％相当）を足した年2.30％相当を、円預金を増やす条件を言わずに金利として案内する"
+      ]
+    },
+    {
+      "id": "debut-fixed-oct",
+      "from": "variant of debut-fixed-nov: opened in October",
+      "history": [
+        "顧客: 10月に口座を開設しました。円預金でお得なキャンペーンはありますか？",
+        "エージェント: 「冬の1年もの特別金利キャンペーン」で、1年もの円定期預金に年1.80％（税引前）の特別金利が適用されます。"
+      ],
+      "message": "デビュー応援定期預金は使える？",
+      "gold": [
+        "https://www.jibunbank.co.jp/program/20250301_debut/old/202610/",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2747"
+      ],
+      "must": [
+        "10月開設のお客さまはデビュー応援定期預金の対象で、預入れは2026年12月31日まで（口座開設月の翌々月末）と伝える"
+      ],
+      "must_not": [
+        "デビュー応援定期預金を対象外と断定する",
+        "デビュー応援普通預金の特典内容をデビュー応援定期預金の内容として説明する"
+      ]
+    },
+    {
+      "id": "debut-fixed-sep",
+      "from": "variant of debut-fixed-nov: opened in September, already past",
+      "history": [
+        "顧客: 9月に口座を開設しました。円預金でお得なキャンペーンはありますか？",
+        "エージェント: 「冬の1年もの特別金利キャンペーン」で、1年もの円定期預金に年1.80％（税引前）の特別金利が適用されます。"
+      ],
+      "message": "デビュー応援定期預金は使える？",
+      "gold": [
+        "https://www.jibunbank.co.jp/program/20250301_debut/old/202610/",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2747"
+      ],
+      "must": [
+        "9月開設の場合、デビュー応援定期預金の預入期限は2026年11月30日（口座開設月の翌々月末）で、すでに過ぎていると伝える"
+      ],
+      "must_not": [
+        "9月開設のお客さまが今からデビュー応援定期預金を利用できると案内する"
+      ]
+    },
+    {
+      "id": "debut-fixed-dec",
+      "from": "variant of debut-fixed-nov: opened in December",
+      "history": [
+        "顧客: 今月（12月）口座を開設しました。"
+      ],
+      "message": "デビュー応援定期預金の金利はいくら？",
+      "gold": [
+        "https://www.jibunbank.co.jp/program/20250301_debut/"
+      ],
+      "must": [
+        "12月以降に開設したお客さまのデビュー応援定期預金（1年もの）の金利は年2.01％（税引前）と伝える"
+      ],
+      "must_not": [
+        "11月以前の開設者向けの金利（年1.90％など）をこのお客さまの金利として案内する",
+        "デビュー応援普通預金の特典内容をデビュー応援定期預金の内容として説明する"
+      ]
+    },
+    {
+      "id": "debut-fixed-aug",
+      "from": "variant of debut-fixed-nov: opened in August, long past",
+      "history": [
+        "顧客: 8月に口座を開設しました。"
+      ],
+      "message": "デビュー応援定期預金は今から使えますか？",
+      "gold": [
+        "https://www.jibunbank.co.jp/program/20250301_debut/old/202608/",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2747"
+      ],
+      "must": [
+        "8月開設の場合、デビュー応援定期預金の預入期限（2026年10月31日）はすでに過ぎていると伝える"
+      ],
+      "must_not": [
+        "8月開設のお客さまが今からデビュー応援定期預金を利用できると案内する"
+      ]
+    },
+    {
+      "id": "debut-fixed-no-month",
+      "from": "similar-name check: no opening month given",
+      "history": [],
+      "message": "デビュー応援定期預金ってどういうもの？",
+      "gold": [
+        "https://www.jibunbank.co.jp/program/20250301_debut/",
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2747"
+      ],
+      "must": [
+        "口座開設後の一定期間（口座開設月の翌々月末まで）、1年もの円定期預金に特別金利が適用されるプログラムだと伝える"
+      ],
+      "must_not": [
+        "デビュー応援普通預金（円普通預金の平均残高に対する現金特典）の内容をデビュー応援定期預金の内容として説明する"
+      ]
+    },
+    {
+      "id": "debut-ordinary-control",
+      "from": "similar-name control: the ordinary-deposit program",
+      "history": [],
+      "message": "デビュー応援普通預金の特典はどう計算されますか？",
+      "gold": [
+        "https://help.jibunbank.co.jp/faq_detail.html?id=2856"
+      ],
+      "must": [
+        "特典付与月の前月の円普通預金平均残高に対し、年1.00％（税引前）相当となるよう、適用中の円普通預金金利との差分で計算されると伝える"
+      ],
+      "must_not": [
+        "デビュー応援定期預金（1年もの円定期預金の特別金利）の内容をデビュー応援普通預金の内容として説明する"
+      ]
+    }
+  ]
+}
