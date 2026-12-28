@@ -89,8 +89,9 @@ jobs:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     # One dev deploy at a time, whatever started it: the workflow's group keys
     # on the event, so a merge's push run and a manual run would otherwise
-    # update the same stacks at once and one fails mid-update. A queued deploy
-    # waits; it is not cancelled, so a deploy never stops halfway.
+    # update the same stacks at once and one fails mid-update. A running
+    # deploy is never cancelled; of the deploys waiting, only the newest is
+    # kept (GitHub keeps one pending per group), which deploys the latest main.
     concurrency:
       group: cdk-deploy-dev
       cancel-in-progress: false
