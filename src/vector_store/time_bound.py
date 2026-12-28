@@ -179,10 +179,64 @@ def period_end_dates(text: str) -> list[date]:
     return ends
 
 
+#: A page for the customers who opened their account in one window:
+#: 「本ページは2026年11月1日～2026年11月30日までに当社の口座を開設されたお客さまが
+#: 対象となります」. Such a page sits under ``/old/`` once a newer window has its
+#: own page, yet it still holds the terms for those customers.
+_COHORT = re.compile(
+    r"本ページは\s*"
+    + _date_pattern("a")
+    + r"(?:[～〜~\-－―ー]+|から)\s*"
+    + _date_pattern("b")
+    + r"(?:まで)?に[^。\r\n]{0,20}?口座を開設されたお客さまが対象"
+)
+#: How long those customers may still use it: 「口座開設日の翌々月末まで」.
+_COHORT_DEADLINE = re.compile(r"口座開設(?:日|月)の(?P<n>翌々|翌)月末まで")
+_MONTHS_AFTER = {"翌": 1, "翌々": 2}
+
+
+def cohort_deadline(text: str) -> date | None:
+    """Return the last day the page's account-opening window may still use it.
+
+    For a page that states both its opening window (``_COHORT``) and a deadline
+    counted from the opening (``_COHORT_DEADLINE``): the end of the month that
+    many months after the window's last day. ``None`` when either is missing,
+    so a page is never kept alive on a guess.
+    """
+    window = _COHORT.search(text)
+    deadline = _COHORT_DEADLINE.search(text)
+    if window is None or deadline is None:
+        return None
+    start, end = _parts(window, "a"), _parts(window, "b")
+    if start is None or end is None:
+        return None
+    year = end[0]
+    if year is None:
+        if start[0] is None:
+            return None
+        year = start[0] + (1 if end[1] < start[1] else 0)
+    months = year * 12 + (end[1] - 1) + _MONTHS_AFTER[deadline.group("n")]
+    return _safe_date(months // 12, months % 12 + 1, _MONTH_END)
+
+
 def has_expired(text: str, today: date) -> bool:
     """Return True when ``text`` states at least one period and all have ended.
 
-    Text with no recognizable period is not expired (it cannot be judged).
+    Text with no recognizable period is not expired (it cannot be judged). A
+    page for one account-opening window counts until its ``cohort_deadline``.
     """
     ends = period_end_dates(text)
+    deadline = cohort_deadline(text)
+    if deadline is not None:
+        ends.append(deadline)
     return bool(ends) and max(ends) < today
+
+
+def archived_page_is_open(text: str, today: date) -> bool:
+    """Return True when an archived page is still in use for its customers.
+
+    Only a page for one account-opening window whose deadline has not passed:
+    any other archived page stays out, even one with no period stated.
+    """
+    deadline = cohort_deadline(text)
+    return deadline is not None and today <= deadline

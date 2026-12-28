@@ -7,7 +7,14 @@ from datetime import date
 
 import pytest
 
-from src.vector_store.time_bound import has_expired, is_archive, is_time_bound, period_end_dates
+from src.vector_store.time_bound import (
+    archived_page_is_open,
+    cohort_deadline,
+    has_expired,
+    is_archive,
+    is_time_bound,
+    period_end_dates,
+)
 
 TODAY = date(2026, 12, 13)
 
@@ -155,3 +162,43 @@ def test_cross_reference_must_follow_the_period_in_the_same_sentence() -> None:
         "以前に口座を開設されたお客さまはこちら"
     )
     assert period_end_dates(text) == [date(2026, 9, 30)]
+
+
+_WINDOW = (
+    "本ページは2026年11月1日～2026年11月30日までに当社の口座を開設されたお客さまが対象となります。"
+)
+
+
+@pytest.mark.parametrize(
+    ("text", "deadline"),
+    [
+        (_WINDOW + " 口座開設日から、口座開設日の翌々月末まで", date(2027, 1, 31)),
+        (_WINDOW + " 口座開設月の翌月末まで", date(2026, 12, 31)),
+        (
+            "本ページは2026年9月1日～2026年10月31日までに当社の口座を開設されたお客さまが"
+            "対象となります。 口座開設日の翌々月末まで",
+            date(2026, 12, 31),
+        ),
+        # Either half missing: no deadline is guessed.
+        (_WINDOW, None),
+        ("口座開設日の翌々月末まで", None),
+        # The live page points earlier customers elsewhere; that is not its window.
+        (
+            "本ページは2026年12月1日以降に当社の口座を開設されたお客さまが対象となります。 "
+            "口座開設日の翌々月末まで",
+            None,
+        ),
+    ],
+)
+def test_cohort_deadline(text: str, deadline: date | None) -> None:
+    assert cohort_deadline(text) == deadline
+
+
+def test_opening_window_page_counts_until_its_deadline() -> None:
+    text = _WINDOW + " 口座開設日の翌々月末まで"
+    # The window itself ended on 2026-11-30, but its customers may use it to 2027-01-31.
+    assert not has_expired(text, date(2026, 12, 29))
+    assert has_expired(text, date(2027, 2, 1))
+    assert archived_page_is_open(text, date(2027, 1, 31))
+    assert not archived_page_is_open(text, date(2027, 2, 1))
+    assert not archived_page_is_open("2026年11月1日～2027年3月31日", date(2026, 12, 29))

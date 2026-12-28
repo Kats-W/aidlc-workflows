@@ -21,7 +21,13 @@ from aws_lambda_powertools import Logger
 
 from src.common.errors import SearchError
 from src.vector_store.store import VectorStore
-from src.vector_store.time_bound import has_expired, is_archive, is_time_bound, today_jst
+from src.vector_store.time_bound import (
+    archived_page_is_open,
+    has_expired,
+    is_archive,
+    is_time_bound,
+    today_jst,
+)
 from src.vector_store.vector_cache_store import VectorCacheS3Store, build_matrix_and_meta
 
 logger = Logger()
@@ -121,7 +127,11 @@ class CosineSimilaritySearcher:
         self._weights = np.fromiter(
             (source_weight(u) for u in urls), dtype=np.float32, count=len(meta)
         )
-        self._archived = np.fromiter((is_archive(u) for u in urls), dtype=bool, count=len(meta))
+        # An archived time-bound page may still serve the customers of one
+        # account-opening window; it is screened per search instead.
+        self._archived = np.fromiter(
+            (is_archive(u) and not is_time_bound(u) for u in urls), dtype=bool, count=len(meta)
+        )
         pages: dict[str, list[str]] = {}
         for url, m in zip(urls, meta, strict=True):
             if is_time_bound(url):
@@ -135,7 +145,9 @@ class CosineSimilaritySearcher:
     ) -> list[SearchHit]:
         """Return the ``top_k`` most cosine-similar chunks to ``query_vec``.
 
-        Archived pages (an ``/old/`` path segment) are never returned, nor are
+        Archived pages (an ``/old/`` path segment) are not returned, except a
+        time-bound one for the customers of one account-opening window whose
+        deadline has not passed (``archived_page_is_open``). Nor are
         time-bound pages (campaigns, programs, landing pages) whose stated
         periods, read across all of the page's chunks, have all ended before
         ``today`` (default: today in JST).
@@ -221,7 +233,11 @@ class CosineSimilaritySearcher:
         texts = await self._store.batch_get_texts(list(dict.fromkeys(wanted)))
         for page, ids in page_ids.items():
             page_text = "\n".join(texts.get(cid, {}).get("text", "") for cid in ids)
-            page_expired[page] = has_expired(page_text, day)
+            page_expired[page] = (
+                not archived_page_is_open(page_text, day)
+                if is_archive(page)
+                else has_expired(page_text, day)
+            )
             # Cache only a verdict from the whole page (with chunks unread either
             # verdict may be wrong, so the page is read again next time), and
             # only if no other search has since moved the cache to another day

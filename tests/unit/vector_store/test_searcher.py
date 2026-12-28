@@ -291,6 +291,42 @@ async def test_search_never_returns_archived_pages() -> None:
     assert [h.chunk_id for h in hits] == ["cur"]
 
 
+_NOV_COHORT = (
+    "デビュー応援定期預金 本ページは2026年11月1日～2026年11月30日までに当社の口座を"
+    "開設されたお客さまが対象となります。 口座開設日から、口座開設日の翌々月末まで "
+    "1年もの円定期預金に 年1.90％の特別金利を適用いたします。"
+)
+
+
+@pytest.mark.parametrize(
+    ("today", "kept"),
+    [(date(2026, 12, 29), True), (date(2027, 1, 31), True), (date(2027, 2, 1), False)],
+)
+async def test_archived_page_for_an_opening_window_is_kept_until_its_deadline(
+    today: date, kept: bool
+) -> None:
+    items = _corpus(
+        ("nov", "https://x/program/20250301_debut/old/202611/", _NOV_COHORT, [1.0, 0.0, 0.0]),
+        ("cur", "https://x/products/yen_deposit/", "円預金", [0.6, 0.4, 0.0]),
+    )
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=5, today=today)
+    assert {h.chunk_id for h in hits} == ({"nov", "cur"} if kept else {"cur"})
+
+
+async def test_archived_page_with_no_deadline_stays_out() -> None:
+    # An undated old program page is not kept on a guess, nor is an archived
+    # page outside the offer paths, whatever its text says.
+    items = _corpus(
+        ("undated", "https://x/program/debut/old/201602/", "デビュー応援", [1.0, 0.0, 0.0]),
+        ("plain", "https://x/products/yen_deposit/old/", _NOV_COHORT, [0.99, 0.1, 0.0]),
+        ("cur", "https://x/products/yen_deposit/", "円預金", [0.6, 0.4, 0.0]),
+    )
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=5, today=date(2026, 12, 29))
+    assert [h.chunk_id for h in hits] == ["cur"]
+
+
 async def test_search_drops_time_bound_pages_whose_period_ended() -> None:
     items = _corpus(
         (
