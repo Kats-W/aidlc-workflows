@@ -299,7 +299,12 @@ async def _run_chat(
                 fallback=False,
                 answer=text,
                 sources=[h.source_url for h in usable],
-                context="\n\n".join(f"[{i + 1}] {c['text']}" for i, c in enumerate(chunks)),
+                # The judge sees what the answerer saw, page titles and URLs
+                # included, so a URL the answer gives is not marked unsupported.
+                context="\n\n".join(
+                    f"[{i + 1}]{BedrockClient._source_line(c)} {c['text']}"
+                    for i, c in enumerate(chunks)
+                ),
             )
             return row
         lines += [f"顧客: {message}", f"エージェント: {text}"]

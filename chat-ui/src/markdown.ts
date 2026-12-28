@@ -7,8 +7,30 @@ import remarkGfm from 'remark-gfm';
 // task lists, bare URLs) the model writes; without it a table shows as raw "| a | b |" lines.
 export const remarkPlugins = [remarkGfm, remarkCjkFriendly];
 
-// Links in an answer open in a new tab: following one in place would leave the chat and lose it.
-export const markdownComponents: Components = {
-  a: ({ node: _node, ...props }) =>
-    createElement('a', { ...props, target: '_blank', rel: 'noreferrer' }),
-};
+// The same page with or without the scheme or a trailing slash.
+const pageKey = (url: string) =>
+  url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/\/+$/, '');
+
+/**
+ * Components for one answer. A link stays a link only when it points at one of that answer's
+ * sources (the pages the server searched), and then goes to the source's own https URL in a new
+ * tab, so following it keeps the chat. Any other link (a URL the model made up, or one planted
+ * in a crawled page, or a mailto: or relative link) is shown as plain text.
+ */
+export function answerComponents(sourceUrls: readonly string[]): Components {
+  const allowed = new Map<string, string>();
+  for (const url of sourceUrls) {
+    if (url.startsWith('https://')) allowed.set(pageKey(url), url);
+  }
+  return {
+    a: ({ node: _node, href, children }) => {
+      const target = href ? allowed.get(pageKey(href)) : undefined;
+      if (!target) return createElement('span', null, children);
+      return createElement(
+        'a',
+        { href: target, target: '_blank', rel: 'noreferrer' },
+        children,
+      );
+    },
+  };
+}

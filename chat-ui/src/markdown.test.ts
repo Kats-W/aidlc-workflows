@@ -2,23 +2,52 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import ReactMarkdown from 'react-markdown';
 import { describe, expect, it } from 'vitest';
-import { markdownComponents, remarkPlugins } from './markdown';
+import { answerComponents, remarkPlugins } from './markdown';
 
 const render = (text: string) =>
   renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins }, text));
 
 describe('assistant answer markdown', () => {
-  it('opens a bare URL in a new tab', () => {
-    const html = renderToStaticMarkup(
+  const SOURCE = 'https://www.jibunbank.co.jp/products/homeloan/flow/refinance/';
+  const withSources = (text: string, sources: string[] = [SOURCE]) =>
+    renderToStaticMarkup(
       createElement(
         ReactMarkdown,
-        { remarkPlugins, components: markdownComponents },
-        '流れ https://www.jibunbank.co.jp/products/homeloan/flow/refinance/ です',
+        { remarkPlugins, components: answerComponents(sources) },
+        text,
       ),
     );
-    expect(html).toContain(
-      '<a href="https://www.jibunbank.co.jp/products/homeloan/flow/refinance/" target="_blank" rel="noreferrer">',
+
+  it("opens a link to one of the answer's sources in a new tab", () => {
+    expect(withSources(`流れ ${SOURCE} です`)).toContain(
+      `<a href="${SOURCE}" target="_blank" rel="noreferrer">`,
     );
+  });
+
+  it('sends the http form of a source to its https URL', () => {
+    const html = withSources('流れ http://www.jibunbank.co.jp/products/homeloan/flow/refinance です');
+    expect(html).toContain(`<a href="${SOURCE}"`);
+  });
+
+  it.each([
+    ['a made-up URL', 'https://www.jibunbank.co.jp/products/homeloan/apply/'],
+    ['another site', 'https://evil.example/login'],
+    ['a source title over another URL', `[お借換えまでの流れ](https://evil.example/?u=${SOURCE})`],
+    ['mailto', '[問い合わせ](mailto:a@example.com)'],
+    ['a relative link', '[流れ](/products/homeloan/flow/refinance/)'],
+    ['javascript', '[流れ](javascript:alert(1))'],
+  ])('shows %s as plain text', (_label, text) => {
+    const html = withSources(`こちら ${text} です`);
+    expect(html).not.toContain('<a ');
+  });
+
+  it('links nothing when the answer has no sources', () => {
+    expect(withSources(`流れ ${SOURCE} です`, [])).not.toContain('<a ');
+  });
+
+  it('never links a source that is not https', () => {
+    const http = 'http://www.jibunbank.co.jp/x/';
+    expect(withSources(`流れ ${http} です`, [http])).not.toContain('<a ');
   });
 
   it('renders a GFM table as a table, not as raw pipes', () => {
