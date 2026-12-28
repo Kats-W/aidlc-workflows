@@ -3,7 +3,7 @@ import ReactMarkdown from 'react-markdown';
 import { streamChat, type Source } from './api/chatClient';
 import { HumanChatSession } from './api/humanChat';
 import { isHosted, signOut } from './api/runtime';
-import { remarkPlugins } from './markdown';
+import { answerComponents, remarkPlugins } from './markdown';
 
 interface Message {
   role: 'user' | 'assistant' | 'agent' | 'system';
@@ -225,7 +225,12 @@ export function App() {
                 {m.text ? (
                   m.role === 'assistant' && !m.error ? (
                     <div className="markdown">
-                      <ReactMarkdown remarkPlugins={remarkPlugins}>{m.text}</ReactMarkdown>
+                      <ReactMarkdown
+                        remarkPlugins={remarkPlugins}
+                        components={answerComponents((m.sources ?? []).map((s) => s.url))}
+                      >
+                        {m.text}
+                      </ReactMarkdown>
                     </div>
                   ) : (
                     m.text

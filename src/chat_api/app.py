@@ -333,7 +333,9 @@ async def _event_stream(message: str, session_id: str | None) -> AsyncIterator[s
             yield _sse("done", {"hit": False})
             return
 
-        chunks = [{"text": h.text, "source_url": h.source_url} for h in usable]
+        chunks = [
+            {"text": h.text, "source_url": h.source_url, "title": h.title or ""} for h in usable
+        ]
         # Emit sources as {url, title} so the UI shows a human-readable page
         # title. Dedupe across http/https of the same page (prefer https) so a
         # page never appears twice.
@@ -359,6 +361,7 @@ async def _event_stream(message: str, session_id: str | None) -> AsyncIterator[s
             allow_clarifying=may_ask,
             escalation_hint=True,
             no_questions=not may_ask,
+            cite_sources=True,
         ):
             parts.append(delta)
             yield _sse("token", delta)

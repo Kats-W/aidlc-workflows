@@ -222,6 +222,14 @@ def _references(urls: set[str]) -> dict[str, str]:
         kw["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
 
 
+def _judge_context(chunks: list[dict[str, Any]]) -> str:
+    """The references as the answerer saw them, page titles and URLs included,
+    so a URL the answer gives is not marked unsupported."""
+    return "\n\n".join(
+        f"[{i + 1}]{BedrockClient._source_line(c)} {c['text']}" for i, c in enumerate(chunks)
+    )
+
+
 async def _answer(
     bedrock: BedrockClient,
     message: str,
@@ -240,6 +248,7 @@ async def _answer(
             allow_clarifying=may_ask,
             escalation_hint=True,
             no_questions=not may_ask,
+            cite_sources=True,
         )
     ]
     text = "".join(parts)
@@ -288,7 +297,9 @@ async def _run_chat(
         if not usable:
             row.update(fallback=True, answer="(fallback)", sources=[], context="")
             return row
-        chunks = [{"text": h.text, "source_url": h.source_url} for h in usable]
+        chunks = [
+            {"text": h.text, "source_url": h.source_url, "title": h.title or ""} for h in usable
+        ]
         may_ask = not never_ask and clarified < MAX_CLARIFICATIONS
         text, asked = await _answer(bedrock, message, chunks, history_text, may_ask)
         if not asked:
@@ -296,7 +307,7 @@ async def _run_chat(
                 fallback=False,
                 answer=text,
                 sources=[h.source_url for h in usable],
-                context="\n\n".join(f"[{i + 1}] {c['text']}" for i, c in enumerate(chunks)),
+                context=_judge_context(chunks),
             )
             return row
         lines += [f"顧客: {message}", f"エージェント: {text}"]
@@ -306,7 +317,7 @@ async def _run_chat(
                 fallback=False,
                 answer=text,
                 sources=[h.source_url for h in usable],
-                context="\n\n".join(f"[{i + 1}] {c['text']}" for i, c in enumerate(chunks)),
+                context=_judge_context(chunks),
                 over_limit=True,
             )
             return row
