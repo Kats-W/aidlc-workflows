@@ -222,6 +222,14 @@ def _references(urls: set[str]) -> dict[str, str]:
         kw["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
 
 
+def _judge_context(chunks: list[dict[str, Any]]) -> str:
+    """The references as the answerer saw them, page titles and URLs included,
+    so a URL the answer gives is not marked unsupported."""
+    return "\n\n".join(
+        f"[{i + 1}]{BedrockClient._source_line(c)} {c['text']}" for i, c in enumerate(chunks)
+    )
+
+
 async def _answer(
     bedrock: BedrockClient,
     message: str,
@@ -299,12 +307,7 @@ async def _run_chat(
                 fallback=False,
                 answer=text,
                 sources=[h.source_url for h in usable],
-                # The judge sees what the answerer saw, page titles and URLs
-                # included, so a URL the answer gives is not marked unsupported.
-                context="\n\n".join(
-                    f"[{i + 1}]{BedrockClient._source_line(c)} {c['text']}"
-                    for i, c in enumerate(chunks)
-                ),
+                context=_judge_context(chunks),
             )
             return row
         lines += [f"顧客: {message}", f"エージェント: {text}"]
@@ -314,7 +317,7 @@ async def _run_chat(
                 fallback=False,
                 answer=text,
                 sources=[h.source_url for h in usable],
-                context="\n\n".join(f"[{i + 1}] {c['text']}" for i, c in enumerate(chunks)),
+                context=_judge_context(chunks),
                 over_limit=True,
             )
             return row

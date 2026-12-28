@@ -7,9 +7,12 @@ import remarkGfm from 'remark-gfm';
 // task lists, bare URLs) the model writes; without it a table shows as raw "| a | b |" lines.
 export const remarkPlugins = [remarkGfm, remarkCjkFriendly];
 
-// The same page with or without the scheme or a trailing slash.
-const pageKey = (url: string) =>
-  url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/\/+$/, '');
+// The same page with or without the scheme or a trailing slash, and whatever the host's case.
+const pageKey = (url: string) => {
+  const rest = url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/\/+$/, '');
+  const slash = rest.indexOf('/');
+  return slash < 0 ? rest.toLowerCase() : rest.slice(0, slash).toLowerCase() + rest.slice(slash);
+};
 
 /**
  * Components for one answer. A link stays a link only when it points at one of that answer's
@@ -20,7 +23,7 @@ const pageKey = (url: string) =>
 export function answerComponents(sourceUrls: readonly string[]): Components {
   const allowed = new Map<string, string>();
   for (const url of sourceUrls) {
-    if (url.startsWith('https://')) allowed.set(pageKey(url), url);
+    if (/^https:\/\//i.test(url)) allowed.set(pageKey(url), url);
   }
   return {
     a: ({ node: _node, href, children }) => {

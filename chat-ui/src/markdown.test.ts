@@ -29,7 +29,17 @@ describe('assistant answer markdown', () => {
     expect(html).toContain(`<a href="${SOURCE}"`);
   });
 
+  it('matches a source whatever the case of its scheme and host', () => {
+    const html = withSources(
+      '流れ HTTPS://WWW.JIBUNBANK.CO.JP/products/homeloan/flow/refinance/ です',
+    );
+    expect(html).toContain(`<a href="${SOURCE}"`);
+  });
+
   it.each([
+    ['a different path case', 'https://www.jibunbank.co.jp/PRODUCTS/homeloan/flow/refinance/'],
+    ['a source with another query', `${SOURCE}?next=https://evil.example`],
+    ['userinfo in front of the host', 'https://www.jibunbank.co.jp@evil.example/'],
     ['a made-up URL', 'https://www.jibunbank.co.jp/products/homeloan/apply/'],
     ['another site', 'https://evil.example/login'],
     ['a source title over another URL', `[お借換えまでの流れ](https://evil.example/?u=${SOURCE})`],
