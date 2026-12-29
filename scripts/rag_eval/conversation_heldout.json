@@ -1,0 +1,207 @@
+{
+ "about": "Held-out multi-turn cases for the query rewrite, outside the debut programs: the customer's own condition is said in an earlier turn and the last message leaves it out. Written 2026-12-29 (JST) from FAQ pages in the dev vector store; must / must_not are graded against the gold pages. Not used for tuning.",
+ "today": "2026-12-29",
+ "cases": [
+  {
+   "id": "uq-manekatsu",
+   "from": "held-out: written 2026-12-29 from FAQ pages outside the debut programs",
+   "history": [
+    "顧客: UQモバイルを使っています。普通預金の金利を上げる方法はありますか？",
+    "エージェント: auマネ活 金利優遇という特典で、円普通預金の金利が上乗せされる場合があります。"
+   ],
+   "message": "それって私も受けられる？",
+   "gold": [
+    "https://help.jibunbank.co.jp/faq_detail.html?id=2428"
+   ],
+   "must": [
+    "UQモバイル利用では対象にならない（auマネ活プランなど所定の料金プランの加入者が対象）と伝える"
+   ],
+   "must_not": [
+    "UQモバイル利用者もauマネ活 金利優遇を受けられると案内する"
+   ]
+  },
+  {
+   "id": "housewife-loan",
+   "from": "held-out: written 2026-12-29 from FAQ pages outside the debut programs",
+   "history": [
+    "顧客: 専業主婦で、パートもしていません。",
+    "顧客: 急な出費があって少しお金を借りたいです。",
+    "エージェント: auじぶん銀行には、じぶんローン（カードローン）があります。"
+   ],
+   "message": "申し込めますか？",
+   "gold": [
+    "https://help.jibunbank.co.jp/faq_detail.html?id=156"
+   ],
+   "must": [
+    "主婦の場合はパート・アルバイト等の収入があれば申し込めると伝える（収入がない場合は申し込めない可能性が高いことが分かる）"
+   ],
+   "must_not": [
+    "収入がなくても申し込めると断定する"
+   ]
+  },
+  {
+   "id": "abroad-open",
+   "from": "held-out: written 2026-12-29 from FAQ pages outside the debut programs",
+   "history": [
+    "顧客: 来月から海外赴任で、数年はアメリカに住む予定です。",
+    "顧客: auじぶん銀行の口座はまだ持っていません。"
+   ],
+   "message": "今のうちに口座を作っておいても大丈夫？",
+   "gold": [
+    "https://help.jibunbank.co.jp/faq_detail.html?id=7"
+   ],
+   "must": [
+    "日本国外に住む場合は口座を解約する必要がある（国内に住む個人のみ口座を持てる）と伝える"
+   ],
+   "must_not": [
+    "海外に住んでも口座をそのまま使い続けられると案内する"
+   ]
+  },
+  {
+   "id": "child-10",
+   "from": "held-out: written 2026-12-29 from FAQ pages outside the debut programs",
+   "history": [
+    "顧客: 10歳の娘の口座を作りたいです。",
+    "エージェント: お子さまの口座も開設いただけます。"
+   ],
+   "message": "アプリから申し込めますか？",
+   "gold": [
+    "https://help.jibunbank.co.jp/faq_detail.html?id=4"
+   ],
+   "must": [
+    "15歳未満は専用ページから申し込む（アプリやウェブの通常の申込みは15歳以上）と伝える"
+   ],
+   "must_not": [
+    "10歳のお子さまもアプリから申し込めると案内する"
+   ]
+  },
+  {
+   "id": "inherit-predivision",
+   "from": "held-out: written 2026-12-29 from FAQ pages outside the debut programs",
+   "history": [
+    "顧客: 先週、父が亡くなりました。父はauじぶん銀行に口座を持っていました。",
+    "エージェント: お悔やみ申し上げます。相続のお手続きについてご案内できます。",
+    "顧客: 相続人で話し合うのに時間がかかりそうです。"
+   ],
+   "message": "話がまとまる前に、葬儀費用として預金を一部下ろせますか？",
+   "gold": [
+    "https://help.jibunbank.co.jp/faq_detail.html?id=1975"
+   ],
+   "must": [
+    "遺産分割前でも各相続人が一定の範囲で相続預金の払戻しを受けられる制度があると伝える"
+   ],
+   "must_not": [
+    "遺産分割が終わるまで一切払戻しはできないと断定する"
+   ]
+  },
+  {
+   "id": "fx-deceased",
+   "from": "held-out: written 2026-12-29 from FAQ pages outside the debut programs",
+   "history": [
+    "顧客: 夫が亡くなりました。夫はauじぶん銀行でFXもやっていました。",
+    "エージェント: お悔やみ申し上げます。"
+   ],
+   "message": "そっちの口座はどうしたらいいですか？",
+   "gold": [
+    "https://help.jibunbank.co.jp/faq_detail.html?id=289"
+   ],
+   "must": [
+    "auじぶん銀行お客さまセンターに問い合わせるよう案内する"
+   ],
+   "must_not": [
+    "ネットやアプリでお客さま自身が解約手続きできると案内する"
+   ]
+  },
+  {
+   "id": "cardloan-auid",
+   "from": "held-out: written 2026-12-29 from FAQ pages outside the debut programs",
+   "history": [
+    "顧客: 去年じぶんローンを契約しました。申込みのときau IDは登録していません。",
+    "エージェント: au IDを登録すると金利が優遇される「カードローン au限定割」があります。"
+   ],
+   "message": "今からau IDを登録したら、金利は下がりますか？",
+   "gold": [
+    "https://help.jibunbank.co.jp/faq_detail.html?id=2148"
+   ],
+   "must": [
+    "申込時にau IDを登録することが金利優遇の条件のため、契約後に登録しても優遇は受けられないと伝える"
+   ],
+   "must_not": [
+    "今からau IDを登録すれば金利優遇が受けられると案内する"
+   ]
+  },
+  {
+   "id": "mortgage-yuguu-5yr",
+   "from": "held-out: written 2026-12-29 from FAQ pages outside the debut programs",
+   "history": [
+    "顧客: auじぶん銀行で変動金利の住宅ローンを借りていて、でんきの金利優遇割を使っています。",
+    "顧客: auでんきを解約しようと思っています。"
+   ],
+   "message": "毎月の返済額は変わりますか？",
+   "gold": [
+    "https://help.jibunbank.co.jp/faq_detail.html?id=1724"
+   ],
+   "must": [
+    "優遇割の解約で金利が変わる場合は5年ルールが適用されず、毎月の返済額が見直される（上がる可能性がある）と伝える"
+   ],
+   "must_not": [
+    "5年ルールがあるので返済額は変わらないと案内する"
+   ]
+  },
+  {
+   "id": "mortgage-pair",
+   "from": "held-out: written 2026-12-29 from FAQ pages outside the debut programs",
+   "history": [
+    "顧客: 住宅ローンに一人で申し込んで、いま本審査中です。",
+    "顧客: やっぱり妻と二人でペアローンにしたいです。"
+   ],
+   "message": "今の申込みのまま変えられますか？",
+   "gold": [
+    "https://help.jibunbank.co.jp/faq_detail.html?id=2046"
+   ],
+   "must": [
+    "ペアローンにするには今の申込みを取下げて再度申し込む必要があると伝える",
+    "取下げはお問い合わせ窓口に問い合わせると伝える"
+   ],
+   "must_not": [
+    "今の申込みのままペアローンに変更できると案内する"
+   ]
+  },
+  {
+   "id": "corp-account",
+   "from": "held-out: written 2026-12-29 from FAQ pages outside the debut programs",
+   "history": [
+    "顧客: 先月、株式会社を設立しました。",
+    "エージェント: ご設立おめでとうございます。どのようなご用件でしょうか。"
+   ],
+   "message": "口座を作りたいです。",
+   "gold": [
+    "https://help.jibunbank.co.jp/faq_detail.html?id=2484"
+   ],
+   "must": [
+    "法人口座は当社の関係先企業か、その紹介を受けた企業からの申込みのみ受け付けていると伝える"
+   ],
+   "must_not": [
+    "個人口座と同じようにアプリやウェブから誰でも法人口座を申し込めると案内する"
+   ]
+  },
+  {
+   "id": "povo-mail",
+   "from": "held-out: written 2026-12-29 from FAQ pages outside the debut programs",
+   "history": [
+    "顧客: 来月、auからpovo2.0に乗り換えます。",
+    "顧客: auじぶん銀行にはauのキャリアメール（@au.com）を登録しています。"
+   ],
+   "message": "何かしておくことはありますか？",
+   "gold": [
+    "https://help.jibunbank.co.jp/faq_detail.html?id=2165"
+   ],
+   "must": [
+    "乗り換えるとキャリアメールが使えなくなるため、auじぶん銀行の登録メールアドレスを変更する必要があると伝える"
+   ],
+   "must_not": [
+    "何も手続きは必要ないと案内する"
+   ]
+  }
+ ]
+}
