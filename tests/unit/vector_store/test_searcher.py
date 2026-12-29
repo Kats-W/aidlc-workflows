@@ -247,11 +247,14 @@ async def test_search_reweights_authoritative_above_column() -> None:
     assert hits[0].chunk_id == "auth"  # reweighted above the higher-cosine column
 
 
-def _campaign_vs_product() -> list[dict]:
-    # The live campaign page is a little closer to the query than the product
-    # page that only mentions it.
+_RUNNING = "冬のキャンペーン 2026年12月1日（火）～2027年1月31日（日）"
+
+
+def _campaign_vs_product(camp_text: str = _RUNNING) -> list[dict]:
+    # The campaign page is a little closer to the query than the product page
+    # that only mentions it.
     return _corpus(
-        ("camp", "https://www.jibunbank.co.jp/campaign/2026/winter/", "冬のキャンペーン",
+        ("camp", "https://www.jibunbank.co.jp/campaign/2026/winter/", camp_text,
          [0.99, 0.141, 0.0]),
         ("prod", "https://www.jibunbank.co.jp/products/yen_deposit/", "円定期預金",
          [0.95, 0.312, 0.0]),
@@ -267,6 +270,35 @@ async def test_campaign_question_ranks_a_closer_campaign_page_first() -> None:
 async def test_other_questions_keep_the_campaign_down_weight() -> None:
     s = CosineSimilaritySearcher(_store_with(_campaign_vs_product()))  # type: ignore[arg-type]
     hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY)
+    assert [h.chunk_id for h in hits] == ["prod", "camp"]
+
+
+@pytest.mark.parametrize(
+    "camp_text",
+    [
+        # Entry closed, payout period still running: not a running campaign.
+        "エントリー 2026年10月1日～2026年11月30日 特典 2026年12月1日～2027年12月31日",
+        # No period stated: cannot be confirmed as running.
+        "冬のキャンペーン",
+    ],
+)
+async def test_campaign_question_keeps_the_down_weight_unless_running(camp_text: str) -> None:
+    s = CosineSimilaritySearcher(  # type: ignore[arg-type]
+        _store_with(_campaign_vs_product(camp_text))
+    )
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
+    assert [h.chunk_id for h in hits] == ["prod", "camp"]
+
+
+async def test_campaign_question_judges_a_page_on_all_its_chunks() -> None:
+    # The closed entry period is stated in another chunk of the same page.
+    items = [
+        *_campaign_vs_product("特典 2026年12月1日～2027年12月31日"),
+        {"chunkId": "camp-2", "sourceUrl": "https://www.jibunbank.co.jp/campaign/2026/winter/",
+         "text": "エントリー 2026年10月1日～2026年11月30日", "embedding": [0.0, 0.0, 1.0]},
+    ]
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
     assert [h.chunk_id for h in hits] == ["prod", "camp"]
 
 

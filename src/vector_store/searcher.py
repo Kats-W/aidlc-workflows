@@ -21,7 +21,13 @@ from aws_lambda_powertools import Logger
 
 from src.common.errors import SearchError
 from src.vector_store.store import VectorStore
-from src.vector_store.time_bound import has_expired, is_archive, is_time_bound, today_jst
+from src.vector_store.time_bound import (
+    has_expired,
+    is_archive,
+    is_running,
+    is_time_bound,
+    today_jst,
+)
 from src.vector_store.vector_cache_store import VectorCacheS3Store, build_matrix_and_meta
 
 logger = Logger()
@@ -88,9 +94,12 @@ MAX_SEARCH_CANDIDATES: int = 200
 #: campaign pages themselves, so they are ranked without their down-weight.
 _CAMPAIGN_WORDS: tuple[str, ...] = ("キャンペーン",)
 
-#: Weight of a ``/campaign/`` page for a campaign question: level with the
-#: product pages, so a live campaign page can outrank the product page that
-#: only mentions it. Ended campaigns are still dropped by their period.
+#: Weight of a running ``/campaign/`` page for a campaign question: level with
+#: the product pages, so a live campaign page can outrank the product page that
+#: only mentions it. Only a page none of whose stated periods has ended gets
+#: it (see ``time_bound.is_running``): a page whose entry has closed but which
+#: states a later payout period keeps its down-weight. Ended campaigns are
+#: still dropped by their period.
 CAMPAIGN_QUERY_WEIGHT: float = 1.12
 
 
@@ -127,6 +136,7 @@ class CosineSimilaritySearcher:
         # Expiry verdict per time-bound page, valid for ``_verdict_day`` and the
         # loaded corpus; saves rereading a page's chunks on every search.
         self._page_expired: dict[str, bool] = {}
+        self._page_running: dict[str, bool] = {}
         self._verdict_day: date | None = None
 
     def _corpus_index(self, meta: list[dict[str, Any]]) -> None:
@@ -147,6 +157,7 @@ class CosineSimilaritySearcher:
                 pages.setdefault(url, []).append(m["chunkId"])
         self._page_chunks = pages
         self._page_expired = {}
+        self._page_running = {}
         self._index_for = meta
 
     async def search(
@@ -163,9 +174,9 @@ class CosineSimilaritySearcher:
         periods, read across all of the page's chunks, have all ended before
         ``today`` (default: today in JST).
 
-        With ``campaign_query`` (see :func:`is_campaign_query`), ``/campaign/``
-        pages are weighted :data:`CAMPAIGN_QUERY_WEIGHT` instead of their
-        down-weight.
+        With ``campaign_query`` (see :func:`is_campaign_query`), running
+        ``/campaign/`` pages are weighted :data:`CAMPAIGN_QUERY_WEIGHT` instead
+        of their down-weight.
 
         Raises:
             SearchError: If the query is malformed or the corpus is empty.
@@ -204,9 +215,20 @@ class CosineSimilaritySearcher:
         day = today or today_jst()
         if day != self._verdict_day:
             self._page_expired = {}
+            self._page_running = {}
             self._verdict_day = day
         # This search's verdicts: the cached ones plus any judged now.
         page_expired = dict(self._page_expired)
+        page_running = dict(self._page_running)
+        if campaign_query:
+            # The boost is only for running campaigns, so the candidates'
+            # campaign pages are judged first and the others lose it.
+            boosted = {meta[i].get("sourceUrl", "") for i in order if self._campaign[i]}
+            await self._judge(boosted, meta, day, page_expired, page_running)
+            for i in order:
+                if self._campaign[i] and not page_running.get(meta[i].get("sourceUrl", ""), False):
+                    ranked[i] = scores[i] * self._weights[i]
+            order.sort(key=lambda i: -float(ranked[i]))
         hits: list[SearchHit] = []
         expired = 0
         pos, batch_size = 0, top_k * 3 + 5
@@ -214,7 +236,9 @@ class CosineSimilaritySearcher:
             batch = order[pos : pos + batch_size]
             pos += len(batch)
             batch_size *= 2
-            found, dropped = await self._screen(batch, meta, scores, day, page_expired)
+            found, dropped = await self._screen(
+                batch, meta, scores, day, page_expired, page_running
+            )
             hits.extend(found[: top_k - len(hits)])
             expired += dropped
         logger.info(
@@ -223,34 +247,35 @@ class CosineSimilaritySearcher:
         )
         return hits
 
-    async def _screen(
+    async def _judge(
         self,
-        batch: list[int],
+        pages: set[str],
         meta: list[dict[str, Any]],
-        scores: np.ndarray,
         day: date,
         page_expired: dict[str, bool],
-    ) -> tuple[list[SearchHit], int]:
-        """Read ``batch``'s texts and return its hits minus expired offers.
+        page_running: dict[str, bool],
+        extra: list[str] | None = None,
+    ) -> dict[str, dict[str, str]]:
+        """Judge the time-bound ``pages`` not yet judged; return the texts read.
 
-        A page states its period once (often in its first chunk), so a
-        time-bound page is judged on all of its chunks, not only the one that
-        matched. ``page_expired`` holds this search's verdicts; complete ones
+        Reads each new page's chunks (plus the ``extra`` chunk ids) and records
+        whether its periods have all ended (``page_expired``) or none has
+        (``page_running``). These hold this search's verdicts; complete ones
         are also cached on the searcher for later searches.
         """
-        urls = {i: meta[i].get("sourceUrl", "") for i in batch}
-        new_pages = {u for u in urls.values() if is_time_bound(u) and u not in page_expired}
+        new_pages = {u for u in pages if is_time_bound(u) and u not in page_expired}
         page_ids = {
             page: self._page_chunks.get(page, [])[:MAX_PAGE_CHUNKS_FOR_PERIOD]
             for page in new_pages
         }
-        wanted = [meta[i]["chunkId"] for i in batch] + [
-            cid for ids in page_ids.values() for cid in ids
-        ]
+        wanted = (extra or []) + [cid for ids in page_ids.values() for cid in ids]
+        if not wanted:
+            return {}
         texts = await self._store.batch_get_texts(list(dict.fromkeys(wanted)))
         for page, ids in page_ids.items():
             page_text = "\n".join(texts.get(cid, {}).get("text", "") for cid in ids)
             page_expired[page] = has_expired(page_text, day)
+            page_running[page] = is_running(page_text, day)
             # Cache only a verdict from the whole page (with chunks unread either
             # verdict may be wrong, so the page is read again next time), and
             # only if no other search has since moved the cache to another day
@@ -261,6 +286,33 @@ class CosineSimilaritySearcher:
                 and self._index_for is meta
             ):
                 self._page_expired[page] = page_expired[page]
+                self._page_running[page] = page_running[page]
+        return texts
+
+    async def _screen(
+        self,
+        batch: list[int],
+        meta: list[dict[str, Any]],
+        scores: np.ndarray,
+        day: date,
+        page_expired: dict[str, bool],
+        page_running: dict[str, bool],
+    ) -> tuple[list[SearchHit], int]:
+        """Read ``batch``'s texts and return its hits minus expired offers.
+
+        A page states its period once (often in its first chunk), so a
+        time-bound page is judged on all of its chunks, not only the one that
+        matched (see :meth:`_judge`).
+        """
+        urls = {i: meta[i].get("sourceUrl", "") for i in batch}
+        texts = await self._judge(
+            set(urls.values()),
+            meta,
+            day,
+            page_expired,
+            page_running,
+            extra=[meta[i]["chunkId"] for i in batch],
+        )
         hits: list[SearchHit] = []
         dropped = 0
         for i in batch:

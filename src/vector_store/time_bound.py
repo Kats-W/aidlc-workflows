@@ -186,3 +186,13 @@ def has_expired(text: str, today: date) -> bool:
     """
     ends = period_end_dates(text)
     return bool(ends) and max(ends) < today
+
+
+def is_running(text: str, today: date) -> bool:
+    """Return True when ``text`` states at least one period and none has ended.
+
+    Stricter than ``not has_expired``: a page whose entry period has ended but
+    which states a later payout period is not running.
+    """
+    ends = period_end_dates(text)
+    return bool(ends) and min(ends) >= today
