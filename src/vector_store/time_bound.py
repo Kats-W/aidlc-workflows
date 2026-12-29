@@ -188,11 +188,28 @@ def has_expired(text: str, today: date) -> bool:
     return bool(ends) and max(ends) < today
 
 
+def period_start_dates(text: str) -> list[date]:
+    """Return the start dates of the ranges in ``text`` that state a year."""
+    starts: list[date] = []
+    for m in _RANGE.finditer(text):
+        start = _parts(m, "a")
+        if start is None or start[0] is None or _is_cross_reference(text, m):
+            continue
+        d = _safe_date(start[0], start[1], start[2])
+        if d is not None:
+            starts.append(d)
+    return starts
+
+
 def is_running(text: str, today: date) -> bool:
-    """Return True when ``text`` states at least one period and none has ended.
+    """Return True when ``text`` states a period that has begun and none has ended.
 
     Stricter than ``not has_expired``: a page whose entry period has ended but
-    which states a later payout period is not running.
+    which states a later payout period is not running, and neither is one
+    whose periods all start after ``today``.
     """
     ends = period_end_dates(text)
-    return bool(ends) and min(ends) >= today
+    if not ends or min(ends) < today:
+        return False
+    starts = period_start_dates(text)
+    return not starts or min(starts) <= today

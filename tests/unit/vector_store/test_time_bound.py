@@ -171,3 +171,7 @@ def test_is_running_needs_every_period_still_open() -> None:
     assert not is_running("期間の記載なし", today)
     # The last day still counts as running.
     assert is_running("2026年12月1日～2026年12月29日", today)
+    # Not begun yet.
+    assert not is_running("2027年2月1日（月）～2027年3月31日（水）", today)
+    # A deadline alone states no start.
+    assert is_running("エントリーは2027年1月31日まで", today)

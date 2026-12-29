@@ -281,6 +281,8 @@ async def test_other_questions_keep_the_campaign_down_weight() -> None:
         "エントリー 2026年10月1日～2026年11月30日 特典 2026年12月1日～2027年12月31日",
         # No period stated: cannot be confirmed as running.
         "冬のキャンペーン",
+        # Not begun yet.
+        "春のキャンペーン 2027年2月1日～2027年3月31日",
     ],
 )
 async def test_campaign_question_keeps_the_down_weight_unless_running(camp_text: str) -> None:
