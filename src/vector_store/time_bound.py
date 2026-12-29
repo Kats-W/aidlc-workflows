@@ -189,15 +189,34 @@ def has_expired(text: str, today: date) -> bool:
 
 
 def period_start_dates(text: str) -> list[date]:
-    """Return the start dates of the ranges in ``text`` that state a year."""
+    """Return the start dates of the ranges ``period_end_dates`` reads.
+
+    A range is skipped by the same rules as for its end (tax note, cross
+    reference, no year at all). A start without a year takes the end's year,
+    or the year before when the start month is later than the end month.
+    """
     starts: list[date] = []
     for m in _RANGE.finditer(text):
-        start = _parts(m, "a")
-        if start is None or start[0] is None or _is_cross_reference(text, m):
+        start, end = _parts(m, "a"), _parts(m, "b")
+        if start is None or end is None:
             continue
-        d = _safe_date(start[0], start[1], start[2])
-        if d is not None:
-            starts.append(d)
+        start_year, end_year = start[0], end[0]
+        if end_year is None:
+            if start_year is None:
+                continue
+            end_year = start_year + (1 if end[1] < start[1] else 0)
+        if start_year is None:
+            start_year = end_year - (1 if start[1] > end[1] else 0)
+        end_d = _safe_date(end_year, end[1], end[2])
+        start_d = _safe_date(start_year, start[1], start[2])
+        if (
+            end_d is None
+            or start_d is None
+            or _in_tax_note(text, m, end_d)
+            or _is_cross_reference(text, m)
+        ):
+            continue
+        starts.append(start_d)
     return starts
 
 

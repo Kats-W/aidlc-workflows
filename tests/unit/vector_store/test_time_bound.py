@@ -175,3 +175,12 @@ def test_is_running_needs_every_period_still_open() -> None:
     assert not is_running("2027年2月1日（月）～2027年3月31日（水）", today)
     # A deadline alone states no start.
     assert is_running("エントリーは2027年1月31日まで", today)
+    # The start's year comes from the end.
+    assert not is_running("2月1日～2027年3月31日", today)
+    assert is_running("12月1日～2027年1月31日", today)
+    # The statutory tax note is not the campaign's period.
+    assert not is_running(
+        "2027年2月1日～2027年3月31日 ※復興特別所得税 2013年1月1日から2037年12月31日まで"
+        "20.315％の源泉分離課税",
+        today,
+    )
