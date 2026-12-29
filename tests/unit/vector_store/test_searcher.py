@@ -14,6 +14,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+import src.vector_store.searcher as searcher_module
 from src.common.errors import ObjectNotFoundError, S3AccessError, SearchError
 from src.vector_store.searcher import (
     CACHE_META,
@@ -290,8 +291,10 @@ async def test_campaign_question_keeps_the_down_weight_unless_running(camp_text:
     assert [h.chunk_id for h in hits] == ["prod", "camp"]
 
 
-async def test_campaign_question_judges_a_page_on_all_its_chunks() -> None:
-    # The closed entry period is stated in another chunk of the same page.
+async def test_campaign_question_judges_a_page_on_all_its_chunks(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # The closed entry period is stated in another chunk of the same page, one
+    # outside the candidates, so it is read through the page's chunk index.
+    monkeypatch.setattr(searcher_module, "MAX_SEARCH_CANDIDATES", 2)
     items = [
         *_campaign_vs_product("特典 2026年12月1日～2027年12月31日"),
         {"chunkId": "camp-2", "sourceUrl": "https://www.jibunbank.co.jp/campaign/2026/winter/",
@@ -300,6 +303,49 @@ async def test_campaign_question_judges_a_page_on_all_its_chunks() -> None:
     s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
     hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
     assert [h.chunk_id for h in hits] == ["prod", "camp"]
+
+
+async def test_campaign_question_needs_the_whole_page_read() -> None:
+    # The chunk stating the closed entry is not returned by the read.
+    items = [
+        *_campaign_vs_product("特典 2026年12月1日～2027年12月31日"),
+        {"chunkId": "camp-2", "sourceUrl": "https://www.jibunbank.co.jp/campaign/2026/winter/",
+         "text": "エントリー 2026年10月1日～2026年11月30日", "embedding": [0.0, 0.0, 1.0]},
+    ]
+    store = _store_with(items)
+    full = store.batch_get_texts.side_effect  # type: ignore[attr-defined]
+    store.batch_get_texts = AsyncMock(  # type: ignore[attr-defined]
+        side_effect=lambda ids: {k: v for k, v in full(ids).items() if k != "camp-2"}
+    )
+    s = CosineSimilaritySearcher(store)  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
+    assert [h.chunk_id for h in hits] == ["prod", "camp"]
+
+
+async def test_campaign_question_keeps_pages_that_lead_without_the_boost(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # With room for one candidate, the boosted undated campaign page takes it;
+    # it then loses the boost, and the product page must still be a candidate.
+    monkeypatch.setattr(searcher_module, "MAX_SEARCH_CANDIDATES", 1)
+    s = CosineSimilaritySearcher(  # type: ignore[arg-type]
+        _store_with(_campaign_vs_product("冬のキャンペーン"))
+    )
+    hits = await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY, campaign_query=True)
+    assert [h.chunk_id for h in hits] == ["prod"]
+
+
+async def test_campaign_question_survives_a_corpus_swap_during_the_read() -> None:
+    # Another search installs a smaller corpus while this one reads its pages.
+    store = _store_with(_campaign_vs_product())
+    full = store.batch_get_texts.side_effect  # type: ignore[attr-defined]
+    s = CosineSimilaritySearcher(store)  # type: ignore[arg-type]
+
+    def read(ids: list[str]) -> dict:
+        s._corpus_index([{"chunkId": "x", "sourceUrl": "https://x/products/a/"}])
+        return full(ids)
+
+    store.batch_get_texts = AsyncMock(side_effect=read)  # type: ignore[attr-defined]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
+    assert [h.chunk_id for h in hits] == ["camp", "prod"]
 
 
 async def test_campaign_question_still_drops_an_ended_campaign() -> None:

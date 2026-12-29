@@ -200,18 +200,25 @@ class CosineSimilaritySearcher:
         # cosine (used by the pipeline's MIN_HIT_SCORE relevance filter).
         scores = self._cosine_scores(matrix, query)
         self._corpus_index(meta)
-        ranked = scores * self._weights
+        # This corpus's ranking data, held for the whole search: another search
+        # may install a new corpus while this one awaits a read.
+        weights, campaign, archived = self._weights, self._campaign, self._archived
+        page_chunks = self._page_chunks
+        base = scores * weights
+        base[archived] = -np.inf
+        ranked = base.copy()
         if campaign_query:
-            ranked[self._campaign] = scores[self._campaign] * CAMPAIGN_QUERY_WEIGHT
-        ranked[self._archived] = -np.inf
+            ranked[campaign & ~archived] = scores[campaign & ~archived] * CAMPAIGN_QUERY_WEIGHT
 
         # Expired offers are only known once their text is read, so candidates
         # are screened in growing batches until ``top_k`` hits are found.
-        order = [
-            i
-            for i in self._top_k_indices(ranked, max(MAX_SEARCH_CANDIDATES, top_k))
-            if not self._archived[i]
-        ]
+        limit = max(MAX_SEARCH_CANDIDATES, top_k)
+        candidates = self._top_k_indices(ranked, limit)
+        if campaign_query:
+            # The boost may be taken back below, so the pages that lead without
+            # it stay candidates too.
+            candidates = list(dict.fromkeys(candidates + self._top_k_indices(base, limit)))
+        order = [i for i in candidates if not archived[i]]
         day = today or today_jst()
         if day != self._verdict_day:
             self._page_expired = {}
@@ -223,11 +230,11 @@ class CosineSimilaritySearcher:
         if campaign_query:
             # The boost is only for running campaigns, so the candidates'
             # campaign pages are judged first and the others lose it.
-            boosted = {meta[i].get("sourceUrl", "") for i in order if self._campaign[i]}
-            await self._judge(boosted, meta, day, page_expired, page_running)
+            boosted = {meta[i].get("sourceUrl", "") for i in order if campaign[i]}
+            await self._judge(boosted, meta, page_chunks, day, page_expired, page_running)
             for i in order:
-                if self._campaign[i] and not page_running.get(meta[i].get("sourceUrl", ""), False):
-                    ranked[i] = scores[i] * self._weights[i]
+                if campaign[i] and not page_running.get(meta[i].get("sourceUrl", ""), False):
+                    ranked[i] = base[i]
             order.sort(key=lambda i: -float(ranked[i]))
         hits: list[SearchHit] = []
         expired = 0
@@ -237,7 +244,7 @@ class CosineSimilaritySearcher:
             pos += len(batch)
             batch_size *= 2
             found, dropped = await self._screen(
-                batch, meta, scores, day, page_expired, page_running
+                batch, meta, page_chunks, scores, day, page_expired, page_running
             )
             hits.extend(found[: top_k - len(hits)])
             expired += dropped
@@ -251,6 +258,7 @@ class CosineSimilaritySearcher:
         self,
         pages: set[str],
         meta: list[dict[str, Any]],
+        page_chunks: dict[str, list[str]],
         day: date,
         page_expired: dict[str, bool],
         page_running: dict[str, bool],
@@ -261,12 +269,13 @@ class CosineSimilaritySearcher:
         Reads each new page's chunks (plus the ``extra`` chunk ids) and records
         whether its periods have all ended (``page_expired``) or none has
         (``page_running``). These hold this search's verdicts; complete ones
-        are also cached on the searcher for later searches.
+        are also cached on the searcher for later searches. A page counts as
+        running only when all of its chunks were read: an unread chunk may
+        state a period that has ended.
         """
         new_pages = {u for u in pages if is_time_bound(u) and u not in page_expired}
         page_ids = {
-            page: self._page_chunks.get(page, [])[:MAX_PAGE_CHUNKS_FOR_PERIOD]
-            for page in new_pages
+            page: page_chunks.get(page, [])[:MAX_PAGE_CHUNKS_FOR_PERIOD] for page in new_pages
         }
         wanted = (extra or []) + [cid for ids in page_ids.values() for cid in ids]
         if not wanted:
@@ -274,8 +283,11 @@ class CosineSimilaritySearcher:
         texts = await self._store.batch_get_texts(list(dict.fromkeys(wanted)))
         for page, ids in page_ids.items():
             page_text = "\n".join(texts.get(cid, {}).get("text", "") for cid in ids)
+            whole = len(page_chunks.get(page, [])) <= MAX_PAGE_CHUNKS_FOR_PERIOD and all(
+                cid in texts for cid in ids
+            )
             page_expired[page] = has_expired(page_text, day)
-            page_running[page] = is_running(page_text, day)
+            page_running[page] = whole and is_running(page_text, day)
             # Cache only a verdict from the whole page (with chunks unread either
             # verdict may be wrong, so the page is read again next time), and
             # only if no other search has since moved the cache to another day
@@ -293,6 +305,7 @@ class CosineSimilaritySearcher:
         self,
         batch: list[int],
         meta: list[dict[str, Any]],
+        page_chunks: dict[str, list[str]],
         scores: np.ndarray,
         day: date,
         page_expired: dict[str, bool],
@@ -308,6 +321,7 @@ class CosineSimilaritySearcher:
         texts = await self._judge(
             set(urls.values()),
             meta,
+            page_chunks,
             day,
             page_expired,
             page_running,
