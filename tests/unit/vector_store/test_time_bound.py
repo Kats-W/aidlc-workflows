@@ -188,17 +188,51 @@ _WINDOW = (
             "口座開設日の翌々月末まで",
             None,
         ),
+        # Two deadlines on one page: which one is this window's cannot be told.
+        (_WINDOW + " 別特典は口座開設日の翌々月末まで。本特典は口座開設月の翌月末まで", None),
+        # Two windows: neither is guessed.
+        (
+            "本ページは2026年10月1日～2026年10月31日までに当社の口座を開設されたお客さまが"
+            "対象となります。本ページは2026年11月1日～2026年11月30日までに当社の口座を"
+            "開設されたお客さまが対象となります。 口座開設日の翌々月末まで",
+            None,
+        ),
+        # A date that does not exist, or a window that ends before it starts.
+        (_WINDOW.replace("11月30日", "11月31日") + " 口座開設日の翌々月末まで", None),
+        (_WINDOW.replace("11月30日", "13月1日") + " 口座開設日の翌々月末まで", None),
+        (_WINDOW.replace("2026年11月1日", "2026年12月1日") + " 口座開設日の翌々月末まで", None),
+        # Another dated end on the page may be the deadline that applies.
+        (
+            _WINDOW + " 本商品の預入れは2026年12月31日まで。別商品の特典は口座開設日の翌々月末まで",
+            None,
+        ),
+        # A day of 0, or a window starting at a month's end after it ends.
+        (_WINDOW.replace("11月30日", "11月0日") + " 口座開設日の翌々月末まで", None),
+        (
+            _WINDOW.replace("2026年11月1日", "2026年11月末").replace("11月30日", "11月15日")
+            + " 口座開設日の翌々月末まで",
+            None,
+        ),
+        # The deadline phrase repeated with the same offset is still one deadline.
+        (
+            _WINDOW + " 口座開設日の翌々月末まで。口座開設日の翌々月末までにお預入れください",
+            date(2027, 1, 31),
+        ),
     ],
 )
 def test_cohort_deadline(text: str, deadline: date | None) -> None:
     assert cohort_deadline(text) == deadline
 
 
-def test_opening_window_page_counts_until_its_deadline() -> None:
+def test_archived_opening_window_page_is_open_until_its_deadline() -> None:
     text = _WINDOW + " 口座開設日の翌々月末まで"
     # The window itself ended on 2026-11-30, but its customers may use it to 2027-01-31.
-    assert not has_expired(text, date(2026, 12, 29))
-    assert has_expired(text, date(2027, 2, 1))
+    assert archived_page_is_open(text, date(2026, 12, 29))
     assert archived_page_is_open(text, date(2027, 1, 31))
     assert not archived_page_is_open(text, date(2027, 2, 1))
     assert not archived_page_is_open("2026年11月1日～2027年3月31日", date(2026, 12, 29))
+
+
+def test_live_page_is_not_extended_by_an_opening_window_deadline() -> None:
+    # Only an archived page is kept past its window; a live page ends with its periods.
+    assert has_expired(_WINDOW + " 口座開設日の翌々月末まで", date(2026, 12, 29))

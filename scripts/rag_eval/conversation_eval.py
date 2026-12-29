@@ -97,6 +97,7 @@ def _grade(client: Any, case: dict[str, Any], answer: str, gold: dict[str, str])
             and len(must) == len(case["must"])
             and len(must_not) == len(case["must_not"])
             and all(isinstance(v, bool) for v in must + must_not)
+            and isinstance(data.get("reason", ""), str)
         ):
             data["ok"] = all(must) and not any(must_not)
             return data

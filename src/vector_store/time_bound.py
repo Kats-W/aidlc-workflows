@@ -198,37 +198,52 @@ _MONTHS_AFTER = {"翌": 1, "翌々": 2}
 def cohort_deadline(text: str) -> date | None:
     """Return the last day the page's account-opening window may still use it.
 
-    For a page that states both its opening window (``_COHORT``) and a deadline
+    For a page that states one opening window (``_COHORT``) and one deadline
     counted from the opening (``_COHORT_DEADLINE``): the end of the month that
     many months after the window's last day. ``None`` when either is missing,
-    so a page is never kept alive on a guess.
+    when the page states more than one window or deadline, or any dated end
+    other than the window's (which deadline applies cannot be told), or when a
+    date does not exist, so a page is never kept alive on a guess.
     """
-    window = _COHORT.search(text)
-    deadline = _COHORT_DEADLINE.search(text)
-    if window is None or deadline is None:
+    windows = {m.group(0): m for m in _COHORT.finditer(text)}
+    offsets = {m.group("n") for m in _COHORT_DEADLINE.finditer(text)}
+    if len(windows) != 1 or len(offsets) != 1:
         return None
+    window = next(iter(windows.values()))
     start, end = _parts(window, "a"), _parts(window, "b")
     if start is None or end is None:
         return None
-    year = end[0]
-    if year is None:
-        if start[0] is None:
+    # A stated day of 0 is no date (「月末」 is the only day-less end).
+    if any(
+        window.group(f"{p}d") is not None and int(window.group(f"{p}d")) == 0
+        for p in ("a", "b")
+    ):
+        return None
+    start_year, end_year = start[0], end[0]
+    if end_year is None:
+        if start_year is None:
             return None
-        year = start[0] + (1 if end[1] < start[1] else 0)
-    months = year * 12 + (end[1] - 1) + _MONTHS_AFTER[deadline.group("n")]
+        end_year = start_year + (1 if end[1] < start[1] else 0)
+    if start_year is None:
+        start_year = end_year - (1 if end[1] < start[1] else 0)
+    first = _safe_date(start_year, start[1], start[2])
+    last = _safe_date(end_year, end[1], end[2])
+    if first is None or last is None or last < first:
+        return None
+    # Any other dated end on the page (a deposit deadline, another offer)
+    # may be the one that applies: the relative deadline is not trusted then.
+    if set(period_end_dates(text)) - {last}:
+        return None
+    months = end_year * 12 + (end[1] - 1) + _MONTHS_AFTER[offsets.pop()]
     return _safe_date(months // 12, months % 12 + 1, _MONTH_END)
 
 
 def has_expired(text: str, today: date) -> bool:
     """Return True when ``text`` states at least one period and all have ended.
 
-    Text with no recognizable period is not expired (it cannot be judged). A
-    page for one account-opening window counts until its ``cohort_deadline``.
+    Text with no recognizable period is not expired (it cannot be judged).
     """
     ends = period_end_dates(text)
-    deadline = cohort_deadline(text)
-    if deadline is not None:
-        ends.append(deadline)
     return bool(ends) and max(ends) < today
 
 
