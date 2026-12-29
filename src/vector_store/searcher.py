@@ -21,13 +21,7 @@ from aws_lambda_powertools import Logger
 
 from src.common.errors import SearchError
 from src.vector_store.store import VectorStore
-from src.vector_store.time_bound import (
-    archived_page_is_open,
-    has_expired,
-    is_archive,
-    is_time_bound,
-    today_jst,
-)
+from src.vector_store.time_bound import has_expired, is_archive, is_time_bound, today_jst
 from src.vector_store.vector_cache_store import VectorCacheS3Store, build_matrix_and_meta
 
 logger = Logger()
@@ -89,10 +83,6 @@ MAX_PAGE_CHUNKS_FOR_PERIOD: int = 60
 #: this many expired offers would be far below the relevance threshold anyway.
 MAX_SEARCH_CANDIDATES: int = 200
 
-#: How many times the candidates are taken again, past the pages judged
-#: expired, when those pages used up the previous candidates.
-MAX_CANDIDATE_ROUNDS: int = 3
-
 
 def source_weight(source_url: str) -> float:
     """Return the ranking weight for ``source_url`` (1.0 if no rule matches)."""
@@ -118,7 +108,6 @@ class CosineSimilaritySearcher:
         self._weights: np.ndarray = np.empty(0, dtype=np.float32)
         self._archived: np.ndarray = np.empty(0, dtype=bool)
         self._page_chunks: dict[str, list[str]] = {}
-        self._page_rows: dict[str, list[int]] = {}
         # Expiry verdict per time-bound page, valid for ``_verdict_day`` and the
         # loaded corpus; saves rereading a page's chunks on every search.
         self._page_expired: dict[str, bool] = {}
@@ -132,19 +121,12 @@ class CosineSimilaritySearcher:
         self._weights = np.fromiter(
             (source_weight(u) for u in urls), dtype=np.float32, count=len(meta)
         )
-        # An archived time-bound page may still serve the customers of one
-        # account-opening window; it is screened per search instead.
-        self._archived = np.fromiter(
-            (is_archive(u) and not is_time_bound(u) for u in urls), dtype=bool, count=len(meta)
-        )
+        self._archived = np.fromiter((is_archive(u) for u in urls), dtype=bool, count=len(meta))
         pages: dict[str, list[str]] = {}
-        rows: dict[str, list[int]] = {}
-        for row, (url, m) in enumerate(zip(urls, meta, strict=True)):
+        for url, m in zip(urls, meta, strict=True):
             if is_time_bound(url):
                 pages.setdefault(url, []).append(m["chunkId"])
-                rows.setdefault(url, []).append(row)
         self._page_chunks = pages
-        self._page_rows = rows
         self._page_expired = {}
         self._index_for = meta
 
@@ -153,9 +135,7 @@ class CosineSimilaritySearcher:
     ) -> list[SearchHit]:
         """Return the ``top_k`` most cosine-similar chunks to ``query_vec``.
 
-        Archived pages (an ``/old/`` path segment) are not returned, except a
-        time-bound one for the customers of one account-opening window whose
-        deadline has not passed (``archived_page_is_open``). Nor are
+        Archived pages (an ``/old/`` path segment) are never returned, nor are
         time-bound pages (campaigns, programs, landing pages) whose stated
         periods, read across all of the page's chunks, have all ended before
         ``today`` (default: today in JST).
@@ -185,51 +165,29 @@ class CosineSimilaritySearcher:
         ranked = scores * self._weights
         ranked[self._archived] = -np.inf
 
+        # Expired offers are only known once their text is read, so candidates
+        # are screened in growing batches until ``top_k`` hits are found.
+        order = [
+            i
+            for i in self._top_k_indices(ranked, max(MAX_SEARCH_CANDIDATES, top_k))
+            if not self._archived[i]
+        ]
         day = today or today_jst()
         if day != self._verdict_day:
             self._page_expired = {}
             self._verdict_day = day
         # This search's verdicts: the cached ones plus any judged now.
         page_expired = dict(self._page_expired)
-        # Expired offers are only known once their text is read, so candidates
-        # are screened in growing batches until ``top_k`` hits are found. When
-        # the candidates run out first (expired pages took them), the pages
-        # judged expired are masked out and the next candidates are taken, so
-        # many chunks of a few expired pages cannot crowd out a live answer.
-        # Held for this search: another search may rebuild the index for a new
-        # corpus while this one awaits a read.
-        page_rows = self._page_rows
-        page_chunks = self._page_chunks
         hits: list[SearchHit] = []
         expired = 0
-        seen = np.zeros(len(meta), dtype=bool)
-        for _round in range(MAX_CANDIDATE_ROUNDS):
-            masked = ranked.copy()
-            masked[seen] = -np.inf
-            for page, is_expired in page_expired.items():
-                if is_expired:
-                    masked[page_rows.get(page, [])] = -np.inf
-            order = [
-                i
-                for i in self._top_k_indices(masked, max(MAX_SEARCH_CANDIDATES, top_k))
-                if np.isfinite(masked[i])
-            ]
-            if not order:
-                break
-            seen[order] = True
-            pos, batch_size, dropped_now = 0, top_k * 3 + 5, 0
-            while pos < len(order) and len(hits) < top_k:
-                batch = order[pos : pos + batch_size]
-                pos += len(batch)
-                batch_size *= 2
-                found, dropped = await self._screen(
-                    batch, meta, scores, day, page_expired, page_chunks
-                )
-                hits.extend(found[: top_k - len(hits)])
-                dropped_now += dropped
-            expired += dropped_now
-            if len(hits) >= top_k or dropped_now == 0:
-                break
+        pos, batch_size = 0, top_k * 3 + 5
+        while pos < len(order) and len(hits) < top_k:
+            batch = order[pos : pos + batch_size]
+            pos += len(batch)
+            batch_size *= 2
+            found, dropped = await self._screen(batch, meta, scores, day, page_expired)
+            hits.extend(found[: top_k - len(hits)])
+            expired += dropped
         logger.info(
             "search complete",
             extra={"top_k": top_k, "hits": len(hits), "expired_dropped": expired},
@@ -243,7 +201,6 @@ class CosineSimilaritySearcher:
         scores: np.ndarray,
         day: date,
         page_expired: dict[str, bool],
-        page_chunks: dict[str, list[str]],
     ) -> tuple[list[SearchHit], int]:
         """Read ``batch``'s texts and return its hits minus expired offers.
 
@@ -255,7 +212,7 @@ class CosineSimilaritySearcher:
         urls = {i: meta[i].get("sourceUrl", "") for i in batch}
         new_pages = {u for u in urls.values() if is_time_bound(u) and u not in page_expired}
         page_ids = {
-            page: page_chunks.get(page, [])[:MAX_PAGE_CHUNKS_FOR_PERIOD]
+            page: self._page_chunks.get(page, [])[:MAX_PAGE_CHUNKS_FOR_PERIOD]
             for page in new_pages
         }
         wanted = [meta[i]["chunkId"] for i in batch] + [
@@ -264,15 +221,7 @@ class CosineSimilaritySearcher:
         texts = await self._store.batch_get_texts(list(dict.fromkeys(wanted)))
         for page, ids in page_ids.items():
             page_text = "\n".join(texts.get(cid, {}).get("text", "") for cid in ids)
-            if is_archive(page):
-                # Kept only when its whole text was judged: a later chunk may
-                # hold the term that closes it.
-                whole = len(page_chunks.get(page, [])) <= MAX_PAGE_CHUNKS_FOR_PERIOD and all(
-                    cid in texts for cid in ids
-                )
-                page_expired[page] = not (whole and archived_page_is_open(page_text, day))
-            else:
-                page_expired[page] = has_expired(page_text, day)
+            page_expired[page] = has_expired(page_text, day)
             # Cache only a verdict from the whole page (with chunks unread either
             # verdict may be wrong, so the page is read again next time), and
             # only if no other search has since moved the cache to another day

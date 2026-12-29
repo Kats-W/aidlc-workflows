@@ -179,65 +179,6 @@ def period_end_dates(text: str) -> list[date]:
     return ends
 
 
-#: A page for the customers who opened their account in one window:
-#: 「本ページは2026年11月1日～2026年11月30日までに当社の口座を開設されたお客さまが
-#: 対象となります」. Such a page sits under ``/old/`` once a newer window has its
-#: own page, yet it still holds the terms for those customers.
-_COHORT = re.compile(
-    r"本ページは\s*"
-    + _date_pattern("a")
-    + r"(?:[～〜~\-－―ー]+|から)\s*"
-    + _date_pattern("b")
-    + r"(?:まで)?に[^。\r\n]{0,20}?口座を開設されたお客さまが対象"
-)
-#: How long those customers may still use it: 「口座開設日の翌々月末まで」.
-_COHORT_DEADLINE = re.compile(r"口座開設(?:日|月)の(?P<n>翌々|翌)月末まで")
-_MONTHS_AFTER = {"翌": 1, "翌々": 2}
-
-
-def cohort_deadline(text: str) -> date | None:
-    """Return the last day the page's account-opening window may still use it.
-
-    For a page that states one opening window (``_COHORT``) and one deadline
-    counted from the opening (``_COHORT_DEADLINE``): the end of the month that
-    many months after the window's last day. ``None`` when either is missing,
-    when the page states more than one window or deadline, or any dated end
-    other than the window's (which deadline applies cannot be told), or when a
-    date does not exist, so a page is never kept alive on a guess.
-    """
-    windows = {m.group(0): m for m in _COHORT.finditer(text)}
-    offsets = {m.group("n") for m in _COHORT_DEADLINE.finditer(text)}
-    if len(windows) != 1 or len(offsets) != 1:
-        return None
-    window = next(iter(windows.values()))
-    start, end = _parts(window, "a"), _parts(window, "b")
-    if start is None or end is None:
-        return None
-    # A stated day of 0 is no date (「月末」 is the only day-less end).
-    if any(
-        window.group(f"{p}d") is not None and int(window.group(f"{p}d")) == 0
-        for p in ("a", "b")
-    ):
-        return None
-    start_year, end_year = start[0], end[0]
-    if end_year is None:
-        if start_year is None:
-            return None
-        end_year = start_year + (1 if end[1] < start[1] else 0)
-    if start_year is None:
-        start_year = end_year - (1 if end[1] < start[1] else 0)
-    first = _safe_date(start_year, start[1], start[2])
-    last = _safe_date(end_year, end[1], end[2])
-    if first is None or last is None or last < first:
-        return None
-    # Any other dated end on the page (a deposit deadline, another offer)
-    # may be the one that applies: the relative deadline is not trusted then.
-    if set(period_end_dates(text)) - {last}:
-        return None
-    months = end_year * 12 + (end[1] - 1) + _MONTHS_AFTER[offsets.pop()]
-    return _safe_date(months // 12, months % 12 + 1, _MONTH_END)
-
-
 def has_expired(text: str, today: date) -> bool:
     """Return True when ``text`` states at least one period and all have ended.
 
@@ -245,13 +186,3 @@ def has_expired(text: str, today: date) -> bool:
     """
     ends = period_end_dates(text)
     return bool(ends) and max(ends) < today
-
-
-def archived_page_is_open(text: str, today: date) -> bool:
-    """Return True when an archived page is still in use for its customers.
-
-    Only a page for one account-opening window whose deadline has not passed:
-    any other archived page stays out, even one with no period stated.
-    """
-    deadline = cohort_deadline(text)
-    return deadline is not None and today <= deadline

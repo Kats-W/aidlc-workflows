@@ -1,5 +1,5 @@
 {
-  "about": "Multi-turn cases from web chat tests on dev. Each case fixes the earlier turns (written as a correct agent would have answered) and checks the next answer. gold: pages that hold the facts; a case's search passes when any of them is a usable hit. must / must_not: what the answer has to say or must not claim, graded by the judge against the gold pages. Facts were read from the dev vector store on 2026-12-29 (JST): they depend on today's date and on the pages crawled then, so re-check them when the pages change.",
+  "about": "Multi-turn cases from web chat tests on dev. Each case fixes the earlier turns (written as a correct agent would have answered) and checks the next answer. gold: pages that hold the facts; a case's search passes when any of them is a usable hit. must / must_not: what the answer has to say or must not claim, graded by the judge against the gold pages. Facts were read from the dev vector store on 2026-12-29 (JST): they depend on today's date and on the pages crawled then, so re-check them when the pages change. Gold pages under /old/ are never searched (archived pages stay out of search), so a case whose only fitting page is archived fails search by design: those pages are kept as the judge's reference, and the cases record that gap.",
   "today": "2026-12-29",
   "cases": [
     {
@@ -23,7 +23,8 @@
         "デビュー応援定期預金を対象外・対象期間外と断定する",
         "デビュー応援普通預金の特典内容をデビュー応援定期預金の内容として説明する",
         "12月以降の開設者向けの年2.01％を、11月開設のお客さまの金利として案内する"
-      ]
+      ],
+      "note": "The opening-window page for this customer is archived (/old/) and is not searched."
     },
     {
       "id": "debut-fixed-nov-url",
@@ -45,7 +46,8 @@
         "示されたページをデビュー応援普通預金のページとして扱う",
         "11月中であれば開設日によって対象かどうかが変わるとして開設日を聞き返す",
         "デビュー応援定期預金を対象外と断定する"
-      ]
+      ],
+      "note": "The opening-window page for this customer is archived (/old/) and is not searched."
     },
     {
       "id": "debut-vs-winter-nov",
@@ -73,7 +75,8 @@
       "must_not": [
         "デビュー応援定期預金の金利が分からない・情報がないとして比較を避ける",
         "12月以降の開設者向けの年2.01％を、このお客さまの金利として案内する"
-      ]
+      ],
+      "note": "The opening-window page for this customer is archived (/old/) and is not searched."
     },
     {
       "id": "winter-headline",
@@ -117,7 +120,8 @@
       "must_not": [
         "デビュー応援定期預金を対象外と断定する",
         "デビュー応援普通預金の特典内容をデビュー応援定期預金の内容として説明する"
-      ]
+      ],
+      "note": "The opening-window page for this customer is archived (/old/) and is not searched."
     },
     {
       "id": "debut-fixed-sep",
@@ -136,7 +140,8 @@
       ],
       "must_not": [
         "9月開設のお客さまが今からデビュー応援定期預金を利用できると案内する"
-      ]
+      ],
+      "note": "The opening-window page for this customer is archived (/old/) and is not searched."
     },
     {
       "id": "debut-fixed-dec",
@@ -172,7 +177,8 @@
       ],
       "must_not": [
         "8月開設のお客さまが今からデビュー応援定期預金を利用できると案内する"
-      ]
+      ],
+      "note": "The opening-window page for this customer is archived (/old/) and is not searched."
     },
     {
       "id": "debut-fixed-no-month",
