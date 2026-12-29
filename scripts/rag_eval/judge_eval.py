@@ -34,7 +34,7 @@ import boto3
 
 from src.common.bedrock_client import ANSWER_MODEL_ID, ANTHROPIC_VERSION, BedrockClient
 from src.rag_handler.handler import MIN_HIT_SCORE, TOP_K
-from src.vector_store.searcher import CosineSimilaritySearcher
+from src.vector_store.searcher import CosineSimilaritySearcher, is_campaign_query
 from src.vector_store.store import VectorStore
 from src.vector_store.vector_cache_store import VectorCacheS3Store
 
@@ -102,7 +102,9 @@ async def main() -> None:
         if q.get("expect_miss"):
             continue
         vec = await bedrock.embed(q["question"])
-        all_hits = await searcher.search(vec, top_k=TOP_K)
+        all_hits = await searcher.search(
+            vec, top_k=TOP_K, campaign_query=is_campaign_query(q["question"])
+        )
         top = all_hits[0].score if all_hits else 0.0
         hits = [h for h in all_hits if h.score >= MIN_HIT_SCORE]
         if not hits:
