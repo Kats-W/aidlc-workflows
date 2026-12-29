@@ -286,9 +286,8 @@ async def test_other_questions_keep_the_campaign_down_weight() -> None:
     ],
 )
 async def test_campaign_question_keeps_the_down_weight_unless_running(camp_text: str) -> None:
-    s = CosineSimilaritySearcher(  # type: ignore[arg-type]
-        _store_with(_campaign_vs_product(camp_text))
-    )
+    store = _store_with(_campaign_vs_product(camp_text))
+    s = CosineSimilaritySearcher(store)  # type: ignore[arg-type]
     hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
     assert [h.chunk_id for h in hits] == ["prod", "camp"]
 
@@ -328,9 +327,8 @@ async def test_campaign_question_keeps_pages_that_lead_without_the_boost(monkeyp
     # With room for one candidate, the boosted undated campaign page takes it;
     # it then loses the boost, and the product page must still be a candidate.
     monkeypatch.setattr(searcher_module, "MAX_SEARCH_CANDIDATES", 1)
-    s = CosineSimilaritySearcher(  # type: ignore[arg-type]
-        _store_with(_campaign_vs_product("冬のキャンペーン"))
-    )
+    store = _store_with(_campaign_vs_product("冬のキャンペーン"))
+    s = CosineSimilaritySearcher(store)  # type: ignore[arg-type]
     hits = await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY, campaign_query=True)
     assert [h.chunk_id for h in hits] == ["prod"]
 
