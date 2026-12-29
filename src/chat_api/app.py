@@ -49,7 +49,7 @@ from src.rag_handler.handler import (
 )
 from src.rag_handler.personalizer import Personalizer
 from src.session_manager.history import ConversationTurn, HistoryRepository
-from src.vector_store.searcher import CosineSimilaritySearcher
+from src.vector_store.searcher import CosineSimilaritySearcher, is_campaign_query
 from src.vector_store.store import VectorStore
 from src.vector_store.vector_cache_store import VectorCacheS3Store
 
@@ -317,7 +317,11 @@ async def _event_stream(message: str, session_id: str | None) -> AsyncIterator[s
             yield _sse("token", ASK_PRODUCT)
             yield _sse("done", {"hit": True})
             return
-        hits = await searcher.search(await bedrock.embed(search_query), top_k=TOP_K)
+        hits = await searcher.search(
+            await bedrock.embed(search_query),
+            top_k=TOP_K,
+            campaign_query=is_campaign_query(search_query),
+        )
 
         usable = [h for h in hits if h.score >= MIN_HIT_SCORE]
         if not usable:

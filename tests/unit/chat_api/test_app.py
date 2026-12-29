@@ -130,11 +130,15 @@ class _FakeBedrock:
 class _FakeSearcher:
     def __init__(self, hits: list[SearchHit]) -> None:
         self._hits = hits
+        self.campaign_queries: list[bool] = []
 
     async def ensure_cache_loaded(self) -> None:
         return None
 
-    async def search(self, query_vec: list[float], top_k: int) -> list[SearchHit]:
+    async def search(
+        self, query_vec: list[float], top_k: int, campaign_query: bool = False
+    ) -> list[SearchHit]:
+        self.campaign_queries.append(campaign_query)
         return self._hits
 
 
@@ -204,6 +208,24 @@ def test_chat_streams_sources_tokens_done(monkeypatch: pytest.MonkeyPatch) -> No
     assert dict(events)["done"] == {"hit": True}
     # user + assistant turns persisted.
     assert len(history.turns) == 2
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [("円預金のキャンペーンは", True), ("円預金の金利は", False)],
+)
+def test_chat_marks_campaign_questions_for_the_search(
+    monkeypatch: pytest.MonkeyPatch, message: str, expected: bool
+) -> None:
+    searcher = _FakeSearcher([_hit(0.8)])
+    _install(monkeypatch, hits=[], bedrock=_FakeBedrock(["ok"]))
+    monkeypatch.setattr(app_module, "_searcher", searcher)
+    monkeypatch.setattr(app_module, "_make_searcher", lambda: searcher)
+
+    with TestClient(app) as client:
+        client.post("/chat", json={"message": message, "sessionId": "s1"})
+
+    assert searcher.campaign_queries == [expected]
 
 
 def test_chat_condenses_followup_before_retrieval(
@@ -953,7 +975,9 @@ def test_chat_asks_for_the_product_even_when_the_search_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class _BrokenSearcher(_FakeSearcher):
-        async def search(self, query_vec: list[float], top_k: int) -> list[SearchHit]:
+        async def search(
+            self, query_vec: list[float], top_k: int, campaign_query: bool = False
+        ) -> list[SearchHit]:
             raise DynamoAccessError("down")
 
     bedrock = _FakeBedrock(["unused"])

@@ -29,7 +29,7 @@ from src.common.errors import AppError, TimeoutBudgetExceeded
 from src.common.pii_masker import PiiMasker
 from src.rag_handler.personalizer import Personalizer
 from src.session_manager.history import ConversationTurn, HistoryRepository
-from src.vector_store.searcher import CosineSimilaritySearcher, SearchHit
+from src.vector_store.searcher import CosineSimilaritySearcher, SearchHit, is_campaign_query
 from src.vector_store.store import VectorStore
 from src.vector_store.vector_cache_store import VectorCacheS3Store
 
@@ -106,7 +106,9 @@ async def _rag_pipeline(
 
     query_vec = await bedrock.embed(masked_input)
     _log_step("embed")
-    hits: list[SearchHit] = await searcher.search(query_vec, top_k=TOP_K)
+    hits: list[SearchHit] = await searcher.search(
+        query_vec, top_k=TOP_K, campaign_query=is_campaign_query(masked_input)
+    )
     _log_step("search")
 
     usable = [h for h in hits if h.score >= MIN_HIT_SCORE]

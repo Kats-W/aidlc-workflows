@@ -52,7 +52,7 @@ from src.common.bedrock_client import (
     BedrockClient,
 )
 from src.rag_handler.handler import MIN_HIT_SCORE, TOP_K
-from src.vector_store.searcher import CosineSimilaritySearcher
+from src.vector_store.searcher import CosineSimilaritySearcher, is_campaign_query
 from src.vector_store.store import VectorStore
 from src.vector_store.vector_cache_store import VectorCacheS3Store
 
@@ -286,7 +286,9 @@ async def _run_chat(
     while True:
         history_text = "\n".join(lines[-HISTORY_TURNS:])
         query = await bedrock.condense_query(message, history_text)
-        hits = await searcher.search(await bedrock.embed(query), top_k=TOP_K)
+        hits = await searcher.search(
+            await bedrock.embed(query), top_k=TOP_K, campaign_query=is_campaign_query(query)
+        )
         usable = [h for h in hits if h.score >= MIN_HIT_SCORE]
         conversation = "\n".join([*lines, f"顧客: {message}"])
         row: dict[str, Any] = {

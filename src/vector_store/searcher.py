@@ -84,6 +84,21 @@ MAX_PAGE_CHUNKS_FOR_PERIOD: int = 60
 MAX_SEARCH_CANDIDATES: int = 200
 
 
+#: Words that mark a question about campaigns. Such a question is about the
+#: campaign pages themselves, so they are ranked without their down-weight.
+_CAMPAIGN_WORDS: tuple[str, ...] = ("キャンペーン",)
+
+#: Weight of a ``/campaign/`` page for a campaign question: level with the
+#: product pages, so a live campaign page can outrank the product page that
+#: only mentions it. Ended campaigns are still dropped by their period.
+CAMPAIGN_QUERY_WEIGHT: float = 1.12
+
+
+def is_campaign_query(text: str) -> bool:
+    """Return whether ``text`` asks about campaigns."""
+    return any(word in text for word in _CAMPAIGN_WORDS)
+
+
 def source_weight(source_url: str) -> float:
     """Return the ranking weight for ``source_url`` (1.0 if no rule matches)."""
     for needle, weight in _SOURCE_WEIGHT_RULES:
@@ -107,6 +122,7 @@ class CosineSimilaritySearcher:
         self._index_for: list[dict[str, Any]] | None = None
         self._weights: np.ndarray = np.empty(0, dtype=np.float32)
         self._archived: np.ndarray = np.empty(0, dtype=bool)
+        self._campaign: np.ndarray = np.empty(0, dtype=bool)
         self._page_chunks: dict[str, list[str]] = {}
         # Expiry verdict per time-bound page, valid for ``_verdict_day`` and the
         # loaded corpus; saves rereading a page's chunks on every search.
@@ -122,6 +138,9 @@ class CosineSimilaritySearcher:
             (source_weight(u) for u in urls), dtype=np.float32, count=len(meta)
         )
         self._archived = np.fromiter((is_archive(u) for u in urls), dtype=bool, count=len(meta))
+        self._campaign = np.fromiter(
+            ("/campaign/" in u for u in urls), dtype=bool, count=len(meta)
+        )
         pages: dict[str, list[str]] = {}
         for url, m in zip(urls, meta, strict=True):
             if is_time_bound(url):
@@ -131,7 +150,11 @@ class CosineSimilaritySearcher:
         self._index_for = meta
 
     async def search(
-        self, query_vec: list[float], top_k: int = 5, today: date | None = None
+        self,
+        query_vec: list[float],
+        top_k: int = 5,
+        today: date | None = None,
+        campaign_query: bool = False,
     ) -> list[SearchHit]:
         """Return the ``top_k`` most cosine-similar chunks to ``query_vec``.
 
@@ -139,6 +162,10 @@ class CosineSimilaritySearcher:
         time-bound pages (campaigns, programs, landing pages) whose stated
         periods, read across all of the page's chunks, have all ended before
         ``today`` (default: today in JST).
+
+        With ``campaign_query`` (see :func:`is_campaign_query`), ``/campaign/``
+        pages are weighted :data:`CAMPAIGN_QUERY_WEIGHT` instead of their
+        down-weight.
 
         Raises:
             SearchError: If the query is malformed or the corpus is empty.
@@ -163,6 +190,8 @@ class CosineSimilaritySearcher:
         scores = self._cosine_scores(matrix, query)
         self._corpus_index(meta)
         ranked = scores * self._weights
+        if campaign_query:
+            ranked[self._campaign] = scores[self._campaign] * CAMPAIGN_QUERY_WEIGHT
         ranked[self._archived] = -np.inf
 
         # Expired offers are only known once their text is read, so candidates

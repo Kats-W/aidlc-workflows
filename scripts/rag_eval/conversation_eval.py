@@ -33,7 +33,7 @@ import boto3
 
 from src.common.bedrock_client import ANSWER_MODEL_ID, BedrockClient
 from src.rag_handler.handler import MIN_HIT_SCORE, TOP_K
-from src.vector_store.searcher import CosineSimilaritySearcher
+from src.vector_store.searcher import CosineSimilaritySearcher, is_campaign_query
 from src.vector_store.store import VectorStore
 from src.vector_store.vector_cache_store import VectorCacheS3Store
 
@@ -109,7 +109,9 @@ async def _run(
 ) -> dict[str, Any]:
     history_text = "\n".join(case["history"][-HISTORY_TURNS:])
     query = await bedrock.condense_query(case["message"], history_text)
-    hits = await searcher.search(await bedrock.embed(query), top_k=TOP_K)
+    hits = await searcher.search(
+        await bedrock.embed(query), top_k=TOP_K, campaign_query=is_campaign_query(query)
+    )
     usable = [h for h in hits if h.score >= MIN_HIT_SCORE]
     found = any(_same_page(h.source_url, g) for h in usable for g in case["gold"])
     row: dict[str, Any] = {

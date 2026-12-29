@@ -20,6 +20,7 @@ from src.vector_store.searcher import (
     CACHE_TS,
     CACHE_VECTORS,
     CosineSimilaritySearcher,
+    is_campaign_query,
     source_weight,
 )
 from src.vector_store.vector_cache_store import build_matrix_and_meta
@@ -244,6 +245,45 @@ async def test_search_reweights_authoritative_above_column() -> None:
     searcher = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
     hits = await searcher.search([1.0, 0.0], top_k=2)
     assert hits[0].chunk_id == "auth"  # reweighted above the higher-cosine column
+
+
+def _campaign_vs_product() -> list[dict]:
+    # The live campaign page is a little closer to the query than the product
+    # page that only mentions it.
+    return _corpus(
+        ("camp", "https://www.jibunbank.co.jp/campaign/2026/winter/", "冬のキャンペーン",
+         [0.99, 0.141, 0.0]),
+        ("prod", "https://www.jibunbank.co.jp/products/yen_deposit/", "円定期預金",
+         [0.95, 0.312, 0.0]),
+    )
+
+
+async def test_campaign_question_ranks_a_closer_campaign_page_first() -> None:
+    s = CosineSimilaritySearcher(_store_with(_campaign_vs_product()))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
+    assert [h.chunk_id for h in hits] == ["camp", "prod"]
+
+
+async def test_other_questions_keep_the_campaign_down_weight() -> None:
+    s = CosineSimilaritySearcher(_store_with(_campaign_vs_product()))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY)
+    assert [h.chunk_id for h in hits] == ["prod", "camp"]
+
+
+async def test_campaign_question_still_drops_an_ended_campaign() -> None:
+    items = _corpus(
+        ("ended", "https://x/campaign/2021/winter/", "2021年12月1日～2022年1月31日",
+         [1.0, 0.0, 0.0]),
+        ("prod", "https://x/products/yen_deposit/", "円定期預金", [0.6, 0.4, 0.0]),
+    )
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=5, today=_TODAY, campaign_query=True)
+    assert [h.chunk_id for h in hits] == ["prod"]
+
+
+def test_is_campaign_query() -> None:
+    assert is_campaign_query("外貨定期のキャンペーンってやってる")
+    assert not is_campaign_query("外貨定期の金利は")
 
 
 def test_source_weight_ranks_programs_between_campaigns_and_neutral_pages() -> None:
