@@ -37,7 +37,7 @@ from typing import Any
 
 from src.common.bedrock_client import BedrockClient
 from src.rag_handler.handler import MIN_HIT_SCORE, TOP_K
-from src.vector_store.searcher import CosineSimilaritySearcher
+from src.vector_store.searcher import CosineSimilaritySearcher, is_campaign_query
 from src.vector_store.store import VectorStore
 from src.vector_store.vector_cache_store import VectorCacheS3Store
 
@@ -121,7 +121,11 @@ async def main() -> None:
 
     async def one(q: dict[str, Any]) -> list[Any]:
         async with sem:
-            return await searcher.search(await bedrock.embed(q["question"]), top_k=TOP_K)
+            return await searcher.search(
+                await bedrock.embed(q["question"]),
+                top_k=TOP_K,
+                campaign_query=is_campaign_query(q["question"]),
+            )
 
     results = await asyncio.gather(*[one(q) for q in qs])
     rows = [score_row(q, hits, args.min_hit) for q, hits in zip(qs, results, strict=True)]

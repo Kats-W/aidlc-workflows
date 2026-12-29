@@ -18,7 +18,7 @@ import os
 import sys
 
 from src.common.bedrock_client import BedrockClient
-from src.vector_store.searcher import CosineSimilaritySearcher
+from src.vector_store.searcher import CosineSimilaritySearcher, is_campaign_query
 from src.vector_store.store import VectorStore
 from src.vector_store.vector_cache_store import VectorCacheS3Store
 
@@ -29,7 +29,7 @@ async def main(question: str, k: int) -> None:
     print("loading vector cache from S3 ...", flush=True)
     await searcher.ensure_cache_loaded()
     vec = await BedrockClient().embed(question)
-    hits = await searcher.search(vec, top_k=k)
+    hits = await searcher.search(vec, top_k=k, campaign_query=is_campaign_query(question))
     print(f"\nQ: {question}\n{'=' * 70}")
     for i, h in enumerate(hits, 1):
         snippet = " ".join(h.text.split())[:220]

@@ -300,6 +300,9 @@ def test_build_prompt_includes_campaign_policy_with_today() -> None:
     assert "キャンペーンの扱い(本日: 2026年7月2日)" in prompt
     assert "回答の主内容にしない" in prompt
     assert "期間内であると確認できる場合のみ案内" in prompt
+    # A question about the campaign itself is answered in the body, not as an aside.
+    assert "キャンペーンそのもの" in prompt
+    assert "回答の本文で内容・条件・期間を正面から答える" in prompt
 
 
 def test_build_prompt_defaults_today_to_jst_date() -> None:

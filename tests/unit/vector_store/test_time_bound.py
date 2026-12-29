@@ -7,7 +7,13 @@ from datetime import date
 
 import pytest
 
-from src.vector_store.time_bound import has_expired, is_archive, is_time_bound, period_end_dates
+from src.vector_store.time_bound import (
+    has_expired,
+    is_archive,
+    is_running,
+    is_time_bound,
+    period_end_dates,
+)
 
 TODAY = date(2026, 12, 13)
 
@@ -155,3 +161,26 @@ def test_cross_reference_must_follow_the_period_in_the_same_sentence() -> None:
         "以前に口座を開設されたお客さまはこちら"
     )
     assert period_end_dates(text) == [date(2026, 9, 30)]
+
+
+def test_is_running_needs_every_period_still_open() -> None:
+    today = date(2026, 12, 29)
+    assert is_running("2026年12月1日（火）～2027年2月28日（日）", today)
+    # Entry closed, payout period ongoing.
+    assert not is_running("2024年10月15日～2024年12月31日 2025年1月1日～2027年12月31日", today)
+    assert not is_running("期間の記載なし", today)
+    # The last day still counts as running.
+    assert is_running("2026年12月1日～2026年12月29日", today)
+    # Not begun yet.
+    assert not is_running("2027年2月1日（月）～2027年3月31日（水）", today)
+    # A deadline alone states no start.
+    assert is_running("エントリーは2027年1月31日まで", today)
+    # The start's year comes from the end.
+    assert not is_running("2月1日～2027年3月31日", today)
+    assert is_running("12月1日～2027年1月31日", today)
+    # The statutory tax note is not the campaign's period.
+    assert not is_running(
+        "2027年2月1日～2027年3月31日 ※復興特別所得税 2013年1月1日から2037年12月31日まで"
+        "20.315％の源泉分離課税",
+        today,
+    )

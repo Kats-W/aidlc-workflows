@@ -14,12 +14,14 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+import src.vector_store.searcher as searcher_module
 from src.common.errors import ObjectNotFoundError, S3AccessError, SearchError
 from src.vector_store.searcher import (
     CACHE_META,
     CACHE_TS,
     CACHE_VECTORS,
     CosineSimilaritySearcher,
+    is_campaign_query,
     source_weight,
 )
 from src.vector_store.vector_cache_store import build_matrix_and_meta
@@ -244,6 +246,122 @@ async def test_search_reweights_authoritative_above_column() -> None:
     searcher = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
     hits = await searcher.search([1.0, 0.0], top_k=2)
     assert hits[0].chunk_id == "auth"  # reweighted above the higher-cosine column
+
+
+_RUNNING = "冬のキャンペーン 2026年12月1日（火）～2027年1月31日（日）"
+
+
+def _campaign_vs_product(camp_text: str = _RUNNING) -> list[dict]:
+    # The campaign page is a little closer to the query than the product page
+    # that only mentions it.
+    return _corpus(
+        ("camp", "https://www.jibunbank.co.jp/campaign/2026/winter/", camp_text,
+         [0.99, 0.141, 0.0]),
+        ("prod", "https://www.jibunbank.co.jp/products/yen_deposit/", "円定期預金",
+         [0.95, 0.312, 0.0]),
+    )
+
+
+async def test_campaign_question_ranks_a_closer_campaign_page_first() -> None:
+    s = CosineSimilaritySearcher(_store_with(_campaign_vs_product()))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
+    assert [h.chunk_id for h in hits] == ["camp", "prod"]
+
+
+async def test_other_questions_keep_the_campaign_down_weight() -> None:
+    s = CosineSimilaritySearcher(_store_with(_campaign_vs_product()))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY)
+    assert [h.chunk_id for h in hits] == ["prod", "camp"]
+
+
+@pytest.mark.parametrize(
+    "camp_text",
+    [
+        # Entry closed, payout period still running: not a running campaign.
+        "エントリー 2026年10月1日～2026年11月30日 特典 2026年12月1日～2027年12月31日",
+        # No period stated: cannot be confirmed as running.
+        "冬のキャンペーン",
+        # Not begun yet.
+        "春のキャンペーン 2027年2月1日～2027年3月31日",
+    ],
+)
+async def test_campaign_question_keeps_the_down_weight_unless_running(camp_text: str) -> None:
+    store = _store_with(_campaign_vs_product(camp_text))
+    s = CosineSimilaritySearcher(store)  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
+    assert [h.chunk_id for h in hits] == ["prod", "camp"]
+
+
+async def test_campaign_question_judges_a_page_on_all_its_chunks(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # The closed entry period is stated in another chunk of the same page, one
+    # outside the candidates, so it is read through the page's chunk index.
+    monkeypatch.setattr(searcher_module, "MAX_SEARCH_CANDIDATES", 2)
+    items = [
+        *_campaign_vs_product("特典 2026年12月1日～2027年12月31日"),
+        {"chunkId": "camp-2", "sourceUrl": "https://www.jibunbank.co.jp/campaign/2026/winter/",
+         "text": "エントリー 2026年10月1日～2026年11月30日", "embedding": [0.0, 0.0, 1.0]},
+    ]
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
+    assert [h.chunk_id for h in hits] == ["prod", "camp"]
+
+
+async def test_campaign_question_needs_the_whole_page_read() -> None:
+    # The chunk stating the closed entry is not returned by the read.
+    items = [
+        *_campaign_vs_product("特典 2026年12月1日～2027年12月31日"),
+        {"chunkId": "camp-2", "sourceUrl": "https://www.jibunbank.co.jp/campaign/2026/winter/",
+         "text": "エントリー 2026年10月1日～2026年11月30日", "embedding": [0.0, 0.0, 1.0]},
+    ]
+    store = _store_with(items)
+    full = store.batch_get_texts.side_effect  # type: ignore[attr-defined]
+    store.batch_get_texts = AsyncMock(  # type: ignore[attr-defined]
+        side_effect=lambda ids: {k: v for k, v in full(ids).items() if k != "camp-2"}
+    )
+    s = CosineSimilaritySearcher(store)  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
+    assert [h.chunk_id for h in hits] == ["prod", "camp"]
+
+
+async def test_campaign_question_keeps_pages_that_lead_without_the_boost(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # With room for one candidate, the boosted undated campaign page takes it;
+    # it then loses the boost, and the product page must still be a candidate.
+    monkeypatch.setattr(searcher_module, "MAX_SEARCH_CANDIDATES", 1)
+    store = _store_with(_campaign_vs_product("冬のキャンペーン"))
+    s = CosineSimilaritySearcher(store)  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=1, today=_TODAY, campaign_query=True)
+    assert [h.chunk_id for h in hits] == ["prod"]
+
+
+async def test_campaign_question_survives_a_corpus_swap_during_the_read() -> None:
+    # Another search installs a smaller corpus while this one reads its pages.
+    store = _store_with(_campaign_vs_product())
+    full = store.batch_get_texts.side_effect  # type: ignore[attr-defined]
+    s = CosineSimilaritySearcher(store)  # type: ignore[arg-type]
+
+    def read(ids: list[str]) -> dict:
+        s._corpus_index([{"chunkId": "x", "sourceUrl": "https://x/products/a/"}])
+        return full(ids)
+
+    store.batch_get_texts = AsyncMock(side_effect=read)  # type: ignore[attr-defined]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
+    assert [h.chunk_id for h in hits] == ["camp", "prod"]
+
+
+async def test_campaign_question_still_drops_an_ended_campaign() -> None:
+    items = _corpus(
+        ("ended", "https://x/campaign/2021/winter/", "2021年12月1日～2022年1月31日",
+         [1.0, 0.0, 0.0]),
+        ("prod", "https://x/products/yen_deposit/", "円定期預金", [0.6, 0.4, 0.0]),
+    )
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=5, today=_TODAY, campaign_query=True)
+    assert [h.chunk_id for h in hits] == ["prod"]
+
+
+def test_is_campaign_query() -> None:
+    assert is_campaign_query("外貨定期のキャンペーンってやってる")
+    assert not is_campaign_query("外貨定期の金利は")
 
 
 def test_source_weight_ranks_programs_between_campaigns_and_neutral_pages() -> None:
