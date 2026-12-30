@@ -195,8 +195,10 @@ async def test_condense_query_keeps_the_named_topic_from_history() -> None:
     bedrock = BedrockClient(client=client)
     await bedrock.condense_query("年2.30%ってどういうこと", history_text="顧客: 冬の円定期")
     prompt = json.loads(client.invoke_model.call_args.kwargs["body"])["messages"][0]["content"]
-    assert "商品・サービス・キャンペーンを指しているとき" in prompt
-    assert "会話に出たとおりの表記で, 省略せずクエリに含めて" in prompt
+    assert "商品・サービス・キャンペーンを名前を省いて指す" in prompt
+    assert "会話に出たとおりの表記で補って" in prompt
+    assert "条件や状況(「〜する前に」など)は省かない" in prompt
+    assert "お客さまの問いの形の1文" in prompt
     assert "会話に出ていない情報は加えず" in prompt
 
 
