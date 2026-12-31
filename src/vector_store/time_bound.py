@@ -34,10 +34,11 @@ _YMD_KANJI = (
     r"(?:(?P<{p}y>\d{{4}})\s*年\s*)?(?P<{p}m>\d{{1,2}})\s*月\s*"
     r"(?:(?P<{p}d>\d{{1,2}})\s*日|(?P<{p}e>末))"
 )
-_YMD_SLASH = r"(?P<{p}sy>\d{{4}})/(?P<{p}sm>\d{{1,2}})/(?P<{p}sd>\d{{1,2}})"
+_YMD_SLASH = r"(?P<{p}sy>\d{{4}})/(?P<{p}sm>\d{{1,2}})/(?P<{p}sd>\d{{1,2}})(?!\d)"
+_TIME = r"(?:(?:午前|午後)?\s*\d{{1,2}}(?:[:：]\d{{2}}|\s*時(?:\s*(?:\d{{1,2}}\s*分|半))?)|正午)"
 _TAIL = (
-    r"\s*(?:[(（][^()（）]{{1,6}}[)）])?\s*"
-    r"(?:(?:午前|午後)?\s*\d{{1,2}}(?:[:：]\d{{2}}|\s*時(?:\s*\d{{1,2}}\s*分)?)|正午)?\s*"
+    r"\s*(?:[(（][^()（）]{{1,8}}[)）]\s*){{0,2}}"
+    r"(?:" + _TIME + r"\s*(?:[(（][^()（）]{{1,6}}[)）])?)?\s*"
 )
 
 
@@ -148,6 +149,13 @@ def _safe_date(year: int, month: int, day: int) -> date | None:
         return None
 
 
+def _end_start(match: re.Match[str]) -> int:
+    """Return where a range's end date starts in the text."""
+    return min(
+        match.start(g) for g in ("by", "bm", "bsy") if match.group(g) is not None
+    )
+
+
 def period_end_dates(text: str) -> list[date]:
     """Return the end dates of the periods stated in ``text``.
 
@@ -178,9 +186,9 @@ def period_end_dates(text: str) -> list[date]:
     # A range's end followed by まで (「…から2037年12月31日まで」) is also a
     # deadline match. It belongs to the range: it was judged there, and judged
     # again on its own it would miss a tax note that is near the range's start.
-    in_range = [(r.start(), r.end()) for r in ranges]
+    range_ends = {_end_start(r) for r in ranges}
     for m in _UNTIL.finditer(text):
-        if any(a <= m.start() < b for a, b in in_range):
+        if m.start() in range_ends:
             continue
         until = _parts(m, "c")
         if until is None or until[0] is None:

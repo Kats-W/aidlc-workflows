@@ -195,6 +195,9 @@ def test_is_running_needs_every_period_still_open() -> None:
         ("2026年12月1日（火）10時～2027年1月31日（日）23時59分", True),
         ("2026年12月1日（火）午後3時30分～2027年1月31日（日）正午まで", True),
         ("2027年2月1日 10:00～2027年3月31日 23:59", False),
+        ("2027年2月1日（月）午前10時半～2027年3月31日（水）まで", False),
+        ("2027年2月1日（月）（午前10時）～2027年3月31日（水）まで", False),
+        ("2027年2月1日（月）午前10時（予定）～2027年3月31日（水）まで", False),
     ],
 )
 def test_is_running_reads_a_range_with_clock_times(text: str, running: bool) -> None:
@@ -216,3 +219,12 @@ def test_a_range_end_is_not_read_again_as_a_deadline() -> None:
     assert not is_running(text, date(2026, 12, 29))
     # A deadline outside any range is still read.
     assert period_end_dates("エントリーは2027年1月31日まで") == [date(2027, 1, 31)]
+
+
+def test_a_deadline_on_another_date_than_the_range_end_is_still_read() -> None:
+    # Only a deadline on the range's own end date belongs to the range.
+    text = "2026年12月1日～2026年12月20日 エントリーは2026年12月10日まで"
+    assert sorted(period_end_dates(text)) == [date(2026, 12, 10), date(2026, 12, 20)]
+    # A range end and its まで are one date token, read once: 「2027/1/12:00」 is
+    # not also read as a separate deadline of 1月1日.
+    assert period_end_dates("2027/1/1～2027/1/12:00まで") == [date(2027, 1, 12)]

@@ -558,14 +558,55 @@ async def test_search_does_not_publish_a_verdict_for_a_day_that_has_passed() -> 
     assert s._page_expired == {page: True}
 
 
-def test_join_page_removes_the_chunk_overlap() -> None:
+def _crawler_chunks(text: str) -> list[str]:
+    from src.crawler.parser import ContentParser
+
+    return ContentParser()._chunk(text)
+
+
+def test_join_page_removes_the_crawler_overlap() -> None:
     text = "".join(f"{i:04d}" for i in range(1000))  # 4000 distinct characters
-    chunks = [text[0:1500], text[1300:2800], text[2600:4000]]
-    assert searcher_module._join_page(chunks) == text
-    # A gap (a chunk not read) is joined by a line break.
-    assert searcher_module._join_page([text[0:1500], text[2600:4000]]) == (
-        text[0:1500] + "\n" + text[2600:4000]
+    chunks = _crawler_chunks(text)
+    assert len(chunks) == 3
+    numbered = [(f"h#{n}", c) for n, c in enumerate(chunks)]
+    assert searcher_module._join_page(numbered) == text
+
+
+def test_join_page_joins_other_chunks_by_a_line_break() -> None:
+    same = "あ" * 1500
+    # A missing chunk in between, even when the texts happen to share 200
+    # characters: nothing is cut.
+    assert searcher_module._join_page([("h#0", same), ("h#2", same)]) == same + "\n" + same
+    # Unnumbered chunk ids.
+    assert searcher_module._join_page([("a", same), ("b", same)]) == same + "\n" + same
+    # Numbered in order, but not the crawler's overlap.
+    assert searcher_module._join_page([("h#0", "x" * 1500), ("h#1", "y" * 300)]) == (
+        "x" * 1500 + "\n" + "y" * 300
     )
+
+
+def test_chunk_index_reads_only_an_ascii_number_after_the_hash() -> None:
+    assert searcher_module._chunk_index("abc#12") == 12
+    assert searcher_module._chunk_index("42") is None
+    assert searcher_module._chunk_index("h#²") is None
+    assert searcher_module._chunk_index("h#") is None
+
+
+async def test_search_keeps_a_page_it_could_read_only_in_part(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # Past the chunk limit, an ended period in the first chunks does not drop
+    # the page: a later chunk may state one still open.
+    monkeypatch.setattr(searcher_module, "MAX_PAGE_CHUNKS_FOR_PERIOD", 1)
+    url = "https://www.jibunbank.co.jp/campaign/2026/long/"
+    items = [
+        {"chunkId": "h#0", "sourceUrl": url, "text": "2026年1月1日～2026年1月31日",
+         "embedding": [1.0, 0.0, 0.0]},
+        {"chunkId": "h#1", "sourceUrl": url, "text": "2026年12月1日～2027年1月31日",
+         "embedding": [0.0, 1.0, 0.0]},
+    ]
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY)
+    assert {h.chunk_id for h in hits} == {"h#0", "h#1"}
+    assert s._page_expired == {}  # nothing cached from a partial read
 
 
 async def test_campaign_question_reads_a_cross_reference_cut_at_a_chunk_end() -> None:
