@@ -556,3 +556,122 @@ async def test_search_does_not_publish_a_verdict_for_a_day_that_has_passed() -> 
     assert [h.chunk_id for h in hits] == ["offer"]  # still running on 12-13
     # The 12-13 "current" verdict must not be cached for 12-14, when it ended.
     assert s._page_expired == {page: True}
+
+
+def _crawler_chunks(text: str) -> list[str]:
+    from src.crawler.parser import ContentParser
+
+    return ContentParser()._chunk(text)
+
+
+def test_join_page_removes_the_crawler_overlap() -> None:
+    text = "".join(f"{i:04d}" for i in range(1000))  # 4000 distinct characters
+    chunks = _crawler_chunks(text)
+    assert len(chunks) == 3
+    numbered = [(f"h#{n}", c) for n, c in enumerate(chunks)]
+    assert searcher_module._join_page(numbered) == text
+
+
+def test_join_page_matches_the_crawler_chunk_sizes() -> None:
+    from src.crawler.parser import DEFAULT_MAX_CHARS, DEFAULT_OVERLAP_CHARS
+
+    assert searcher_module._CHUNK_CHARS == DEFAULT_MAX_CHARS
+    assert searcher_module._CHUNK_OVERLAP == DEFAULT_OVERLAP_CHARS
+
+
+def test_join_page_refuses_chunks_that_are_not_the_whole_page() -> None:
+    text = "".join(f"{i:04d}" for i in range(1000))
+    c = _crawler_chunks(text)
+    join = searcher_module._join_page
+    # A number missing in between, even when the texts share 200 characters.
+    assert join([("h#0", "あ" * 1500), ("h#2", "あ" * 300)]) is None
+    assert join([("h#0", c[0]), ("h#2", c[2])]) is None
+    # The last chunk held is full length: more may follow it.
+    assert join([("h#0", c[0]), ("h#1", c[1])]) is None
+    assert join([("h#0", c[0])]) is None
+    # Not starting at #0.
+    assert join([("h#1", c[1]), ("h#2", c[2])]) is None
+    # The overlap does not match.
+    assert join([("h#0", c[0]), ("h#1", "x" + c[1][1:])]) is None
+    # A chunk with no text.
+    assert join([("h#0", "2026年1月1日～2026年1月31日"), ("h#1", " ")]) is None
+    # A seam that would make a period out of two fragments.
+    assert join([("h#0", "受付:2026年1月1日（"), ("h#1", "木）～2026年1月31日")]) is None
+    # Unnumbered ids (not the crawler's) are joined by line breaks.
+    assert join([("a", "x"), ("b", "y")]) == "x\ny"
+
+
+def test_chunk_index_reads_only_an_ascii_number_after_the_hash() -> None:
+    assert searcher_module._chunk_index("abc#12") == 12
+    assert searcher_module._chunk_index("42") is None
+    assert searcher_module._chunk_index("h#²") is None
+    assert searcher_module._chunk_index("h#") is None
+
+
+@pytest.mark.parametrize(
+    ("ids", "text1"),
+    [
+        (["h#0", "h#2"], None),  # #1 is not in the index
+        (["h#0", "h#1"], ""),  # #1 came back empty
+        (["h#0"], None),  # the last chunk held is full length: #1 is missing
+    ],
+)
+async def test_search_keeps_a_page_it_could_not_read_whole(
+    ids: list[str], text1: str | None
+) -> None:
+    url = "https://www.jibunbank.co.jp/campaign/2026/gap/"
+    first = ("2026年1月1日～2026年1月31日" + "説" * 1500)[:1500]
+    texts = [first, text1, "詳細"]
+    items = [
+        {"chunkId": cid, "sourceUrl": url, "text": texts[int(cid[-1])],
+         "embedding": [1.0, 0.0, 0.0] if cid == "h#0" else [0.0, 1.0, 0.0]}
+        for cid in ids
+    ]
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY)
+    assert "h#0" in {h.chunk_id for h in hits}
+    assert s._page_expired == {}
+
+
+async def test_search_keeps_a_page_it_could_read_only_in_part(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # Past the chunk limit, an ended period in the first chunks does not drop
+    # the page: a later chunk may state one still open.
+    monkeypatch.setattr(searcher_module, "MAX_PAGE_CHUNKS_FOR_PERIOD", 1)
+    url = "https://www.jibunbank.co.jp/campaign/2026/long/"
+    items = [
+        {"chunkId": "h#0", "sourceUrl": url, "text": "2026年1月1日～2026年1月31日",
+         "embedding": [1.0, 0.0, 0.0]},
+        {"chunkId": "h#1", "sourceUrl": url, "text": "2026年12月1日～2027年1月31日",
+         "embedding": [0.0, 1.0, 0.0]},
+    ]
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY)
+    assert {h.chunk_id for h in hits} == {"h#0", "h#1"}
+    assert s._page_expired == {}  # nothing cached from a partial read
+
+
+async def test_campaign_question_reads_a_cross_reference_cut_at_a_chunk_end() -> None:
+    # The page's own period has not begun. Its first chunk ends inside the
+    # sentence that points earlier customers to another page, so on its own that
+    # chunk read the earlier period as this page's. The next chunk repeats the
+    # first one's last 200 characters (the crawler's overlap) and holds the
+    # whole sentence.
+    url = "https://www.jibunbank.co.jp/campaign/2026/spring/"
+    ref = "2026年12月1日～2027年1月31日までに口座開設されたお客さまはこちらをご確認ください"
+    lead = "春のキャンペーン 2027年2月1日～2027年3月31日 "
+    head = lead + "説" * (1500 - len(lead) - ref.index("口座") - 2)
+    page = head + ref + "詳" * 1500
+    assert page[:1500].endswith("までに口座")
+    chunks = [page[start : start + 1500] for start in range(0, len(page), 1300)]
+    items = [
+        {"chunkId": f"h#{n}", "sourceUrl": url, "text": text,
+         "embedding": [0.99, 0.141, 0.0] if n == 0 else [0.0, 0.0, 1.0]}
+        for n, text in reversed(list(enumerate(chunks)))  # not in page order
+    ]
+    items.append(
+        {"chunkId": "prod", "sourceUrl": "https://www.jibunbank.co.jp/products/yen_deposit/",
+         "text": "円定期預金", "embedding": [0.95, 0.312, 0.0]}
+    )
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
+    assert [h.chunk_id for h in hits] == ["prod", "h#0"]

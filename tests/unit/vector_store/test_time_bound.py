@@ -13,6 +13,7 @@ from src.vector_store.time_bound import (
     is_running,
     is_time_bound,
     period_end_dates,
+    period_start_dates,
 )
 
 TODAY = date(2026, 12, 13)
@@ -184,3 +185,72 @@ def test_is_running_needs_every_period_still_open() -> None:
         "20.315％の源泉分離課税",
         today,
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "running"),
+    [
+        # A clock time between a date and the range mark.
+        ("2027年2月1日（月）午前10時～2027年3月31日（水）まで", False),
+        ("2026年12月1日（火）10時～2027年1月31日（日）23時59分", True),
+        ("2026年12月1日（火）午後3時30分～2027年1月31日（日）正午まで", True),
+        ("2027年2月1日 10:00～2027年3月31日 23:59", False),
+        ("2027年2月1日（月）午前10時半～2027年3月31日（水）まで", False),
+        ("2027年2月1日（月）（午前10時）～2027年3月31日（水）まで", False),
+        ("2027年2月1日（月）午前10時（予定）～2027年3月31日（水）まで", False),
+        ("2027年2月1日（月）（午前 10時30分）～2027年3月31日まで", False),
+        ("2027年2月1日（月）午前10時（予定）（日本時間）～2027年3月31日まで", False),
+        # Spaces in the weekday's brackets: what the crawler makes of <span>月</span>.
+        ("2027年2月1日（ 月 ）～2027年3月31日まで", False),
+        ("2027年2月1日（※1）～2027年3月31日まで", False),
+    ],
+)
+def test_is_running_reads_a_range_with_clock_times(text: str, running: bool) -> None:
+    assert is_running(text, date(2026, 12, 29)) is running
+
+
+def test_a_range_written_with_clock_times_gives_its_start() -> None:
+    text = "2027年2月1日（月）午前10時～2027年3月31日（水）まで"
+    assert period_start_dates(text) == [date(2027, 2, 1)]
+    assert period_end_dates(text) == [date(2027, 3, 31)]
+
+
+def test_a_range_end_is_not_read_again_as_a_deadline() -> None:
+    # The tax note is near the range's start but farther than the window from
+    # its 「…まで」: judged on its own, the end looked like a campaign deadline.
+    filler = "あ" * 51
+    text = f"※復興特別所得税{filler}2013年1月1日から2037年12月31日まで"
+    assert period_end_dates(text) == []
+    assert not is_running(text, date(2026, 12, 29))
+    # A deadline outside any range is still read.
+    assert period_end_dates("エントリーは2027年1月31日まで") == [date(2027, 1, 31)]
+
+
+def test_a_deadline_on_another_date_than_the_range_end_is_still_read() -> None:
+    # Only a deadline on the range's own end date belongs to the range.
+    text = "2026年12月1日～2026年12月20日 エントリーは2026年12月10日まで"
+    assert sorted(period_end_dates(text)) == [date(2026, 12, 10), date(2026, 12, 20)]
+    # A range end and its まで are one date token, read once: 「2027/1/12:00」 is
+    # not also read as a separate deadline of 1月1日.
+    assert period_end_dates("2027/1/1～2027/1/12:00まで") == [date(2027, 1, 12)]
+
+
+def test_an_end_in_brackets_after_the_start_is_read() -> None:
+    text = "2026年11月1日（～12月28日）まで。事前エントリーは2026年10月31日まで。"
+    assert sorted(period_end_dates(text)) == [date(2026, 10, 31), date(2026, 12, 28)]
+    assert not has_expired(text, date(2026, 12, 13))
+
+
+def test_a_time_written_straight_after_a_slash_date() -> None:
+    text = "2027/1/3110:00～2027/2/28まで"
+    assert period_start_dates(text) == [date(2027, 1, 31)]
+    assert not is_running(text, date(2026, 12, 13))
+
+
+def test_a_long_run_of_spaces_in_brackets_is_read_quickly() -> None:
+    import time
+
+    p = "（" + " " * 32 + "10時）"
+    started = time.perf_counter()
+    period_end_dates("2026年1月1日" + p * 2 + "正午" + p * 2 + "対象外")
+    assert time.perf_counter() - started < 0.5
