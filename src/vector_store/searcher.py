@@ -92,6 +92,10 @@ _CHUNK_OVERLAP: int = 200
 
 _CHUNK_INDEX = re.compile(r"#([0-9]+)")
 
+#: Put between chunks that do not run on: no date pattern reads across it
+#: (whitespace alone would let a range's start and end join up).
+_CHUNK_GAP = "\n。\n"
+
 
 def _chunk_index(chunk_id: str) -> int | None:
     """Return a chunk's place on its page (``{url_hash}#{index}``), or None."""
@@ -104,6 +108,16 @@ def _chunk_order(chunk_id: str) -> int:
     return -1 if index is None else index
 
 
+def _numbered_without_gaps(chunk_ids: list[str]) -> bool:
+    """Whether numbered chunk ids run #0, #1, … with none missing.
+
+    A missing number is a chunk the index does not hold, so the page cannot be
+    read whole. Unnumbered ids cannot show a gap and pass.
+    """
+    numbers = [n for n in (_chunk_index(c) for c in chunk_ids) if n is not None]
+    return sorted(numbers) == list(range(len(numbers)))
+
+
 def _join_page(chunks: list[tuple[str, str]]) -> str:
     """Put a page back together from its ``(chunk_id, text)`` chunks, in order.
 
@@ -113,7 +127,7 @@ def _join_page(chunks: list[tuple[str, str]]) -> str:
     the overlap is removed where the crawler made one: between chunks numbered
     one after the other whose shared text is exactly the crawler's overlap.
     Any other pair (a chunk missing in between, an unnumbered chunk) is joined
-    by a line break, so no text is lost or run together.
+    by ``_CHUNK_GAP``, so no text is lost and no date is read across them.
     """
     if not chunks:
         return ""
@@ -127,7 +141,7 @@ def _join_page(chunks: list[tuple[str, str]]) -> str:
             and len(nxt) > _CHUNK_OVERLAP
             and prev[-_CHUNK_OVERLAP:] == nxt[:_CHUNK_OVERLAP]
         )
-        parts.append(nxt[_CHUNK_OVERLAP:] if overlaps else "\n" + nxt)
+        parts.append(nxt[_CHUNK_OVERLAP:] if overlaps else _CHUNK_GAP + nxt)
     return "".join(parts)
 
 
@@ -335,8 +349,10 @@ class CosineSimilaritySearcher:
             page_text = _join_page(
                 [(cid, texts[cid].get("text", "")) for cid in ids if cid in texts]
             )
-            whole = len(page_chunks.get(page, [])) <= MAX_PAGE_CHUNKS_FOR_PERIOD and all(
-                cid in texts for cid in ids
+            whole = (
+                len(page_chunks.get(page, [])) <= MAX_PAGE_CHUNKS_FOR_PERIOD
+                and all(texts.get(cid, {}).get("text", "").strip() for cid in ids)
+                and _numbered_without_gaps(ids)
             )
             # From part of a page neither verdict is sure: an unread chunk may
             # state a period still open (so not expired) or one that has ended

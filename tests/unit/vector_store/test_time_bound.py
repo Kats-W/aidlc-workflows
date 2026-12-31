@@ -198,6 +198,8 @@ def test_is_running_needs_every_period_still_open() -> None:
         ("2027年2月1日（月）午前10時半～2027年3月31日（水）まで", False),
         ("2027年2月1日（月）（午前10時）～2027年3月31日（水）まで", False),
         ("2027年2月1日（月）午前10時（予定）～2027年3月31日（水）まで", False),
+        ("2027年2月1日（月）（午前 10時30分）～2027年3月31日まで", False),
+        ("2027年2月1日（月）午前10時（予定）（日本時間）～2027年3月31日まで", False),
     ],
 )
 def test_is_running_reads_a_range_with_clock_times(text: str, running: bool) -> None:

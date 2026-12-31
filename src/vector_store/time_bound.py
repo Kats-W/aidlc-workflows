@@ -36,10 +36,10 @@ _YMD_KANJI = (
 )
 _YMD_SLASH = r"(?P<{p}sy>\d{{4}})/(?P<{p}sm>\d{{1,2}})/(?P<{p}sd>\d{{1,2}})(?!\d)"
 _TIME = r"(?:(?:午前|午後)?\s*\d{{1,2}}(?:[:：]\d{{2}}|\s*時(?:\s*(?:\d{{1,2}}\s*分|半))?)|正午)"
-_TAIL = (
-    r"\s*(?:[(（][^()（）]{{1,8}}[)）]\s*){{0,2}}"
-    r"(?:" + _TIME + r"\s*(?:[(（][^()（）]{{1,6}}[)）])?)?\s*"
-)
+#: A bracketed note after a date: a weekday （月・祝）, a time （午前 10時30分）
+#: or a short remark （予定）.
+_PAREN = r"[(（](?:\s*" + _TIME + r"\s*|[^()（）]{{1,8}})[)）]"
+_TAIL = r"\s*(?:" + _PAREN + r"\s*){{0,2}}(?:" + _TIME + r"\s*(?:" + _PAREN + r"\s*){{0,2}})?"
 
 
 def _date_pattern(prefix: str) -> str:
