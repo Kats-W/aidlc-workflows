@@ -45,11 +45,16 @@ _TIME = (
     r"|正午)"
 )
 #: A bracketed note after a date: a weekday （月・祝）, a time （午前 10時30分）
-#: or a short remark （予定）. A remark holds no digit or range mark, so a
-#: bracket such as （～12月28日） is not skipped as a note. Spaces are read
-#: only around the time or after the bracket, so a run of them has one reading.
-_NOTE = r"[^()（）\s\d０-９～〜~][^()（）\d０-９～〜~]{{0,7}}"
-_PAREN = r"[(（](?:\s*" + _TIME + r"\s*|" + _NOTE + r")[)）]\s*"
+#: a short remark （予定）, or a footnote mark （※1）, with spaces inside or not
+#: （ 月 ）. A remark holds no digit or range mark, so a bracket such as
+#: （～12月28日） is not skipped as a note. A remark starts and ends with a
+#: non-space, so a run of spaces has one reading.
+_NOTE_CHAR = r"[^()（）\s\d０-９～〜~]"
+_NOTE = (
+    _NOTE_CHAR + r"(?:[^()（）\d０-９～〜~]{{0,6}}" + _NOTE_CHAR + r")?"
+    + r"|※\s*\d{{1,2}}"
+)
+_PAREN = r"[(（]\s*(?:" + _TIME + r"|" + _NOTE + r")\s*[)）]\s*"
 _TAIL = r"\s*(?:" + _PAREN + r"){{0,2}}(?:" + _TIME + r"\s*(?:" + _PAREN + r"){{0,2}})?"
 
 
@@ -64,7 +69,10 @@ def _date_pattern(prefix: str) -> str:
     )
 
 
-_RANGE = re.compile(_date_pattern("a") + r"(?:[～〜~\-－―ー]+|から)\s*" + _date_pattern("b"))
+#: The end may sit in brackets after the start: 2026年11月1日（～12月28日）.
+_RANGE = re.compile(
+    _date_pattern("a") + r"(?:[(（]\s*)?(?:[～〜~\-－―ー]+|から)\s*" + _date_pattern("b")
+)
 _UNTIL = re.compile(_date_pattern("c") + r"まで")
 
 

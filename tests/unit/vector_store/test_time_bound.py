@@ -200,6 +200,9 @@ def test_is_running_needs_every_period_still_open() -> None:
         ("2027年2月1日（月）午前10時（予定）～2027年3月31日（水）まで", False),
         ("2027年2月1日（月）（午前 10時30分）～2027年3月31日まで", False),
         ("2027年2月1日（月）午前10時（予定）（日本時間）～2027年3月31日まで", False),
+        # Spaces in the weekday's brackets: what the crawler makes of <span>月</span>.
+        ("2027年2月1日（ 月 ）～2027年3月31日まで", False),
+        ("2027年2月1日（※1）～2027年3月31日まで", False),
     ],
 )
 def test_is_running_reads_a_range_with_clock_times(text: str, running: bool) -> None:
@@ -232,10 +235,10 @@ def test_a_deadline_on_another_date_than_the_range_end_is_still_read() -> None:
     assert period_end_dates("2027/1/1～2027/1/12:00まで") == [date(2027, 1, 12)]
 
 
-def test_a_bracket_holding_a_date_is_not_skipped_as_a_note() -> None:
-    # The bracket states the end; it must not be skipped so that 「まで」
-    # attaches to 11月1日.
-    assert date(2026, 11, 1) not in period_end_dates("2026年11月1日（～12月28日）まで")
+def test_an_end_in_brackets_after_the_start_is_read() -> None:
+    text = "2026年11月1日（～12月28日）まで。事前エントリーは2026年10月31日まで。"
+    assert sorted(period_end_dates(text)) == [date(2026, 10, 31), date(2026, 12, 28)]
+    assert not has_expired(text, date(2026, 12, 13))
 
 
 def test_a_time_written_straight_after_a_slash_date() -> None:
