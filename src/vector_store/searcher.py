@@ -9,6 +9,7 @@ risk on cache load.
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import time
@@ -84,6 +85,45 @@ _SOURCE_WEIGHT_RULES: tuple[tuple[str, float], ...] = (
 #: reads). The dev corpus has at most 26 chunks on such a page.
 MAX_PAGE_CHUNKS_FOR_PERIOD: int = 60
 
+#: The crawler's chunks overlap (by 200 characters). Overlaps up to this length
+#: are removed when a page is put back together from its chunks.
+_MAX_CHUNK_OVERLAP: int = 400
+#: Shorter shared text between chunks is taken as chance, not overlap.
+_MIN_CHUNK_OVERLAP: int = 20
+
+
+def _chunk_order(chunk_id: str) -> int:
+    """Return a chunk's place on its page (the ``{url_hash}#{index}`` index)."""
+    _, _, index = chunk_id.rpartition("#")
+    return int(index) if index.isdigit() else 0
+
+
+def _join_page(chunks: list[str]) -> str:
+    """Put a page back together from its chunks, in order, without the overlaps.
+
+    Judged chunk by chunk, a sentence cut at a chunk's end (「…までに口座」)
+    reads differently from its whole copy in the next chunk: a period that
+    points readers to another page would count as this page's own period.
+    Chunks that do not overlap (one in between missing) are joined by a line
+    break.
+    """
+    if not chunks:
+        return ""
+    parts = [chunks[0]]
+    for prev, nxt in itertools.pairwise(chunks):
+        longest = min(len(prev), len(nxt), _MAX_CHUNK_OVERLAP)
+        k = next(
+            (
+                k
+                for k in range(longest, _MIN_CHUNK_OVERLAP - 1, -1)
+                if prev.endswith(nxt[:k])
+            ),
+            0,
+        )
+        parts.append(nxt[k:] if k else "\n" + nxt)
+    return "".join(parts)
+
+
 #: Upper bound on candidates examined to fill ``top_k`` past expired offers.
 #: Bounded so one query cannot read the whole table; a result ranked beyond
 #: this many expired offers would be far below the relevance threshold anyway.
@@ -155,6 +195,9 @@ class CosineSimilaritySearcher:
         for url, m in zip(urls, meta, strict=True):
             if is_time_bound(url):
                 pages.setdefault(url, []).append(m["chunkId"])
+        # In page order, so the first chunks read are the page's first ones.
+        for ids in pages.values():
+            ids.sort(key=_chunk_order)
         self._page_chunks = pages
         self._page_expired = {}
         self._page_running = {}
@@ -282,7 +325,9 @@ class CosineSimilaritySearcher:
             return {}
         texts = await self._store.batch_get_texts(list(dict.fromkeys(wanted)))
         for page, ids in page_ids.items():
-            page_text = "\n".join(texts.get(cid, {}).get("text", "") for cid in ids)
+            page_text = _join_page(
+                [texts[cid].get("text", "") for cid in ids if cid in texts]
+            )
             whole = len(page_chunks.get(page, [])) <= MAX_PAGE_CHUNKS_FOR_PERIOD and all(
                 cid in texts for cid in ids
             )

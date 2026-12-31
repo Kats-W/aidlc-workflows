@@ -556,3 +556,40 @@ async def test_search_does_not_publish_a_verdict_for_a_day_that_has_passed() -> 
     assert [h.chunk_id for h in hits] == ["offer"]  # still running on 12-13
     # The 12-13 "current" verdict must not be cached for 12-14, when it ended.
     assert s._page_expired == {page: True}
+
+
+def test_join_page_removes_the_chunk_overlap() -> None:
+    text = "".join(f"{i:04d}" for i in range(1000))  # 4000 distinct characters
+    chunks = [text[0:1500], text[1300:2800], text[2600:4000]]
+    assert searcher_module._join_page(chunks) == text
+    # A gap (a chunk not read) is joined by a line break.
+    assert searcher_module._join_page([text[0:1500], text[2600:4000]]) == (
+        text[0:1500] + "\n" + text[2600:4000]
+    )
+
+
+async def test_campaign_question_reads_a_cross_reference_cut_at_a_chunk_end() -> None:
+    # The page's own period has not begun. Its first chunk ends inside the
+    # sentence that points earlier customers to another page, so on its own that
+    # chunk read the earlier period as this page's. The next chunk repeats the
+    # first one's last 200 characters (the crawler's overlap) and holds the
+    # whole sentence.
+    url = "https://www.jibunbank.co.jp/campaign/2026/spring/"
+    ref = "2026年12月1日～2027年1月31日までに口座開設されたお客さまはこちらをご確認ください"
+    lead = "春のキャンペーン 2027年2月1日～2027年3月31日 "
+    head = lead + "説" * (1500 - len(lead) - ref.index("口座") - 2)
+    page = head + ref + "詳" * 1500
+    assert page[:1500].endswith("までに口座")
+    chunks = [page[start : start + 1500] for start in range(0, len(page), 1300)]
+    items = [
+        {"chunkId": f"h#{n}", "sourceUrl": url, "text": text,
+         "embedding": [0.99, 0.141, 0.0] if n == 0 else [0.0, 0.0, 1.0]}
+        for n, text in reversed(list(enumerate(chunks)))  # not in page order
+    ]
+    items.append(
+        {"chunkId": "prod", "sourceUrl": "https://www.jibunbank.co.jp/products/yen_deposit/",
+         "text": "円定期預金", "embedding": [0.95, 0.312, 0.0]}
+    )
+    s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
+    assert [h.chunk_id for h in hits] == ["prod", "h#0"]

@@ -28,13 +28,17 @@ _ARCHIVE = re.compile(r"/old(?:/|$)")
 _JST = timezone(timedelta(hours=9))
 
 # A date: 2021年12月1日 / 12月1日 / 2017年2月末 / 2021/12/1, optionally followed by
-# a weekday such as (水) or （月・祝） and a time such as 10:00.
+# a weekday such as (水) or （月・祝） and a time such as 10:00, 午前10時 or
+# 23時59分.
 _YMD_KANJI = (
     r"(?:(?P<{p}y>\d{{4}})\s*年\s*)?(?P<{p}m>\d{{1,2}})\s*月\s*"
     r"(?:(?P<{p}d>\d{{1,2}})\s*日|(?P<{p}e>末))"
 )
 _YMD_SLASH = r"(?P<{p}sy>\d{{4}})/(?P<{p}sm>\d{{1,2}})/(?P<{p}sd>\d{{1,2}})"
-_TAIL = r"\s*(?:[(（][^()（）]{{1,6}}[)）])?\s*(?:\d{{1,2}}[:：]\d{{2}})?\s*"
+_TAIL = (
+    r"\s*(?:[(（][^()（）]{{1,6}}[)）])?\s*"
+    r"(?:(?:午前|午後)?\s*\d{{1,2}}(?:[:：]\d{{2}}|\s*時(?:\s*\d{{1,2}}\s*分)?)|正午)?\s*"
+)
 
 
 def _date_pattern(prefix: str) -> str:
@@ -153,11 +157,13 @@ def period_end_dates(text: str) -> list[date]:
     ``2017年2月末まで``). A range whose end omits the year takes the start's
     year, or the next year when the end month is earlier than the start month.
     A deadline without a year is ignored, since it cannot be placed in time, and
-    so is one in a tax note (see ``_TAX_NOTE_WINDOW``) or one that points readers
-    to another page (see ``_CROSS_REFERENCE``).
+    so is a range's own end (judged with its range), one in a tax note (see
+    ``_TAX_NOTE_WINDOW``) and one that points readers to another page (see
+    ``_CROSS_REFERENCE``).
     """
     ends: list[date] = []
-    for m in _RANGE.finditer(text):
+    ranges = list(_RANGE.finditer(text))
+    for m in ranges:
         start, end = _parts(m, "a"), _parts(m, "b")
         if start is None or end is None:
             continue
@@ -169,7 +175,13 @@ def period_end_dates(text: str) -> list[date]:
         d = _safe_date(end_year, end[1], end[2])
         if d is not None and not _in_tax_note(text, m, d) and not _is_cross_reference(text, m):
             ends.append(d)
+    # A range's end followed by まで (「…から2037年12月31日まで」) is also a
+    # deadline match. It belongs to the range: it was judged there, and judged
+    # again on its own it would miss a tax note that is near the range's start.
+    in_range = [(r.start(), r.end()) for r in ranges]
     for m in _UNTIL.finditer(text):
+        if any(a <= m.start() < b for a, b in in_range):
+            continue
         until = _parts(m, "c")
         if until is None or until[0] is None:
             continue

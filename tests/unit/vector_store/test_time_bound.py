@@ -13,6 +13,7 @@ from src.vector_store.time_bound import (
     is_running,
     is_time_bound,
     period_end_dates,
+    period_start_dates,
 )
 
 TODAY = date(2026, 12, 13)
@@ -184,3 +185,34 @@ def test_is_running_needs_every_period_still_open() -> None:
         "20.315％の源泉分離課税",
         today,
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "running"),
+    [
+        # A clock time between a date and the range mark.
+        ("2027年2月1日（月）午前10時～2027年3月31日（水）まで", False),
+        ("2026年12月1日（火）10時～2027年1月31日（日）23時59分", True),
+        ("2026年12月1日（火）午後3時30分～2027年1月31日（日）正午まで", True),
+        ("2027年2月1日 10:00～2027年3月31日 23:59", False),
+    ],
+)
+def test_is_running_reads_a_range_with_clock_times(text: str, running: bool) -> None:
+    assert is_running(text, date(2026, 12, 29)) is running
+
+
+def test_a_range_written_with_clock_times_gives_its_start() -> None:
+    text = "2027年2月1日（月）午前10時～2027年3月31日（水）まで"
+    assert period_start_dates(text) == [date(2027, 2, 1)]
+    assert period_end_dates(text) == [date(2027, 3, 31)]
+
+
+def test_a_range_end_is_not_read_again_as_a_deadline() -> None:
+    # The tax note is near the range's start but farther than the window from
+    # its 「…まで」: judged on its own, the end looked like a campaign deadline.
+    filler = "あ" * 51
+    text = f"※復興特別所得税{filler}2013年1月1日から2037年12月31日まで"
+    assert period_end_dates(text) == []
+    assert not is_running(text, date(2026, 12, 29))
+    # A deadline outside any range is still read.
+    assert period_end_dates("エントリーは2027年1月31日まで") == [date(2027, 1, 31)]
