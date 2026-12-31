@@ -572,18 +572,33 @@ def test_join_page_removes_the_crawler_overlap() -> None:
     assert searcher_module._join_page(numbered) == text
 
 
-def test_join_page_joins_other_chunks_by_a_line_break() -> None:
-    same = "あ" * 1500
-    # A missing chunk in between, even when the texts happen to share 200
-    # characters: nothing is cut.
-    gap = searcher_module._CHUNK_GAP
-    assert searcher_module._join_page([("h#0", same), ("h#2", same)]) == same + gap + same
-    # Unnumbered chunk ids.
-    assert searcher_module._join_page([("a", same), ("b", same)]) == same + gap + same
-    # Numbered in order, but not the crawler's overlap.
-    assert searcher_module._join_page([("h#0", "x" * 1500), ("h#1", "y" * 300)]) == (
-        "x" * 1500 + gap + "y" * 300
-    )
+def test_join_page_matches_the_crawler_chunk_sizes() -> None:
+    from src.crawler.parser import DEFAULT_MAX_CHARS, DEFAULT_OVERLAP_CHARS
+
+    assert searcher_module._CHUNK_CHARS == DEFAULT_MAX_CHARS
+    assert searcher_module._CHUNK_OVERLAP == DEFAULT_OVERLAP_CHARS
+
+
+def test_join_page_refuses_chunks_that_are_not_the_whole_page() -> None:
+    text = "".join(f"{i:04d}" for i in range(1000))
+    c = _crawler_chunks(text)
+    join = searcher_module._join_page
+    # A number missing in between, even when the texts share 200 characters.
+    assert join([("h#0", "あ" * 1500), ("h#2", "あ" * 300)]) is None
+    assert join([("h#0", c[0]), ("h#2", c[2])]) is None
+    # The last chunk held is full length: more may follow it.
+    assert join([("h#0", c[0]), ("h#1", c[1])]) is None
+    assert join([("h#0", c[0])]) is None
+    # Not starting at #0.
+    assert join([("h#1", c[1]), ("h#2", c[2])]) is None
+    # The overlap does not match.
+    assert join([("h#0", c[0]), ("h#1", "x" + c[1][1:])]) is None
+    # A chunk with no text.
+    assert join([("h#0", "2026年1月1日～2026年1月31日"), ("h#1", " ")]) is None
+    # A seam that would make a period out of two fragments.
+    assert join([("h#0", "受付:2026年1月1日（"), ("h#1", "木）～2026年1月31日")]) is None
+    # Unnumbered ids (not the crawler's) are joined by line breaks.
+    assert join([("a", "x"), ("b", "y")]) == "x\ny"
 
 
 def test_chunk_index_reads_only_an_ascii_number_after_the_hash() -> None:
@@ -593,25 +608,20 @@ def test_chunk_index_reads_only_an_ascii_number_after_the_hash() -> None:
     assert searcher_module._chunk_index("h#") is None
 
 
-def test_no_date_is_read_across_a_chunk_gap() -> None:
-    from src.vector_store.time_bound import period_end_dates
-
-    joined = searcher_module._join_page([("h#0", "2026年1月1日10時半"), ("h#2", "～2026年1月31日")])
-    assert period_end_dates(joined) == []
-
-
 @pytest.mark.parametrize(
     ("ids", "text1"),
     [
         (["h#0", "h#2"], None),  # #1 is not in the index
         (["h#0", "h#1"], ""),  # #1 came back empty
+        (["h#0"], None),  # the last chunk held is full length: #1 is missing
     ],
 )
 async def test_search_keeps_a_page_it_could_not_read_whole(
     ids: list[str], text1: str | None
 ) -> None:
     url = "https://www.jibunbank.co.jp/campaign/2026/gap/"
-    texts = ["2026年1月1日～2026年1月31日", text1, "詳細"]
+    first = ("2026年1月1日～2026年1月31日" + "説" * 1500)[:1500]
+    texts = [first, text1, "詳細"]
     items = [
         {"chunkId": cid, "sourceUrl": url, "text": texts[int(cid[-1])],
          "embedding": [1.0, 0.0, 0.0] if cid == "h#0" else [0.0, 1.0, 0.0]}

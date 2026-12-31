@@ -34,12 +34,23 @@ _YMD_KANJI = (
     r"(?:(?P<{p}y>\d{{4}})\s*年\s*)?(?P<{p}m>\d{{1,2}})\s*月\s*"
     r"(?:(?P<{p}d>\d{{1,2}})\s*日|(?P<{p}e>末))"
 )
-_YMD_SLASH = r"(?P<{p}sy>\d{{4}})/(?P<{p}sm>\d{{1,2}})/(?P<{p}sd>\d{{1,2}})(?!\d)"
-_TIME = r"(?:(?:午前|午後)?\s*\d{{1,2}}(?:[:：]\d{{2}}|\s*時(?:\s*(?:\d{{1,2}}\s*分|半))?)|正午)"
+# A slash date's day is not followed by another digit, unless that starts a
+# time written straight after it (2027/1/3110:00).
+_YMD_SLASH = (
+    r"(?P<{p}sy>\d{{4}})/(?P<{p}sm>\d{{1,2}})/(?P<{p}sd>\d{{1,2}})"
+    r"(?=\D|$|\d{{1,2}}[:：]\d{{2}})"
+)
+_TIME = (
+    r"(?:(?:(?:午前|午後)\s*)?\d{{1,2}}(?:[:：]\d{{2}}|\s*時(?:\s*(?:\d{{1,2}}\s*分|半))?)"
+    r"|正午)"
+)
 #: A bracketed note after a date: a weekday （月・祝）, a time （午前 10時30分）
-#: or a short remark （予定）.
-_PAREN = r"[(（](?:\s*" + _TIME + r"\s*|[^()（）]{{1,8}})[)）]"
-_TAIL = r"\s*(?:" + _PAREN + r"\s*){{0,2}}(?:" + _TIME + r"\s*(?:" + _PAREN + r"\s*){{0,2}})?"
+#: or a short remark （予定）. A remark holds no digit or range mark, so a
+#: bracket such as （～12月28日） is not skipped as a note. Spaces are read
+#: only around the time or after the bracket, so a run of them has one reading.
+_NOTE = r"[^()（）\s\d０-９～〜~][^()（）\d０-９～〜~]{{0,7}}"
+_PAREN = r"[(（](?:\s*" + _TIME + r"\s*|" + _NOTE + r")[)）]\s*"
+_TAIL = r"\s*(?:" + _PAREN + r"){{0,2}}(?:" + _TIME + r"\s*(?:" + _PAREN + r"){{0,2}})?"
 
 
 def _date_pattern(prefix: str) -> str:

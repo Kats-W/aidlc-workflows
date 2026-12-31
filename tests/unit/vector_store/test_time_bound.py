@@ -230,3 +230,24 @@ def test_a_deadline_on_another_date_than_the_range_end_is_still_read() -> None:
     # A range end and its まで are one date token, read once: 「2027/1/12:00」 is
     # not also read as a separate deadline of 1月1日.
     assert period_end_dates("2027/1/1～2027/1/12:00まで") == [date(2027, 1, 12)]
+
+
+def test_a_bracket_holding_a_date_is_not_skipped_as_a_note() -> None:
+    # The bracket states the end; it must not be skipped so that 「まで」
+    # attaches to 11月1日.
+    assert date(2026, 11, 1) not in period_end_dates("2026年11月1日（～12月28日）まで")
+
+
+def test_a_time_written_straight_after_a_slash_date() -> None:
+    text = "2027/1/3110:00～2027/2/28まで"
+    assert period_start_dates(text) == [date(2027, 1, 31)]
+    assert not is_running(text, date(2026, 12, 13))
+
+
+def test_a_long_run_of_spaces_in_brackets_is_read_quickly() -> None:
+    import time
+
+    p = "（" + " " * 32 + "10時）"
+    started = time.perf_counter()
+    period_end_dates("2026年1月1日" + p * 2 + "正午" + p * 2 + "対象外")
+    assert time.perf_counter() - started < 0.5

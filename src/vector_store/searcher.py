@@ -86,15 +86,14 @@ _SOURCE_WEIGHT_RULES: tuple[tuple[str, float], ...] = (
 #: reads). The dev corpus has at most 26 chunks on such a page.
 MAX_PAGE_CHUNKS_FOR_PERIOD: int = 60
 
-#: Characters each crawler chunk repeats from the end of the one before it
-#: (``src.crawler.parser.DEFAULT_OVERLAP_CHARS``).
+#: The crawler cuts a page into chunks of this many characters, each one
+#: repeating the last ``_CHUNK_OVERLAP`` of the one before; only the last chunk
+#: is shorter (``src.crawler.parser.DEFAULT_MAX_CHARS`` and
+#: ``DEFAULT_OVERLAP_CHARS``).
+_CHUNK_CHARS: int = 1500
 _CHUNK_OVERLAP: int = 200
 
 _CHUNK_INDEX = re.compile(r"#([0-9]+)")
-
-#: Put between chunks that do not run on: no date pattern reads across it
-#: (whitespace alone would let a range's start and end join up).
-_CHUNK_GAP = "\n。\n"
 
 
 def _chunk_index(chunk_id: str) -> int | None:
@@ -108,41 +107,35 @@ def _chunk_order(chunk_id: str) -> int:
     return -1 if index is None else index
 
 
-def _numbered_without_gaps(chunk_ids: list[str]) -> bool:
-    """Whether numbered chunk ids run #0, #1, … with none missing.
-
-    A missing number is a chunk the index does not hold, so the page cannot be
-    read whole. Unnumbered ids cannot show a gap and pass.
-    """
-    numbers = [n for n in (_chunk_index(c) for c in chunk_ids) if n is not None]
-    return sorted(numbers) == list(range(len(numbers)))
-
-
-def _join_page(chunks: list[tuple[str, str]]) -> str:
+def _join_page(chunks: list[tuple[str, str]]) -> str | None:
     """Put a page back together from its ``(chunk_id, text)`` chunks, in order.
 
     Judged chunk by chunk, a sentence cut at a chunk's end (「…までに口座」)
     reads differently from its whole copy in the next chunk: a period that
     points readers to another page would count as this page's own period. So
-    the overlap is removed where the crawler made one: between chunks numbered
-    one after the other whose shared text is exactly the crawler's overlap.
-    Any other pair (a chunk missing in between, an unnumbered chunk) is joined
-    by ``_CHUNK_GAP``, so no text is lost and no date is read across them.
+    the page is rebuilt as the crawler cut it, without the overlaps.
+
+    Returns None when the chunks are not the whole page as the crawler cut it:
+    a number missing (#1 of #0, #1, #2), the last chunk possibly missing (the
+    last one held is full length, so the crawler may have cut more after it),
+    an overlap that does not match, or a chunk with no text. Joined any other
+    way, a date could be read across the seam. Ids with no number at all (not
+    the crawler's) are joined by line breaks.
     """
-    if not chunks:
-        return ""
-    parts = [chunks[0][1]]
-    for (prev_id, prev), (next_id, nxt) in itertools.pairwise(chunks):
-        a, b = _chunk_index(prev_id), _chunk_index(next_id)
-        overlaps = (
-            a is not None
-            and b == a + 1
-            and len(prev) >= _CHUNK_OVERLAP
-            and len(nxt) > _CHUNK_OVERLAP
-            and prev[-_CHUNK_OVERLAP:] == nxt[:_CHUNK_OVERLAP]
-        )
-        parts.append(nxt[_CHUNK_OVERLAP:] if overlaps else _CHUNK_GAP + nxt)
-    return "".join(parts)
+    if not chunks or not all(text.strip() for _, text in chunks):
+        return None
+    numbers = [_chunk_index(cid) for cid, _ in chunks]
+    if all(n is None for n in numbers):
+        return "\n".join(text for _, text in chunks)
+    if numbers != list(range(len(chunks))):
+        return None
+    texts = [text for _, text in chunks]
+    if len(texts[-1]) >= _CHUNK_CHARS:
+        return None
+    for prev, nxt in itertools.pairwise(texts):
+        if len(prev) != _CHUNK_CHARS or prev[-_CHUNK_OVERLAP:] != nxt[:_CHUNK_OVERLAP]:
+            return None
+    return texts[0] + "".join(t[_CHUNK_OVERLAP:] for t in texts[1:])
 
 
 #: Upper bound on candidates examined to fill ``top_k`` past expired offers.
@@ -346,19 +339,19 @@ class CosineSimilaritySearcher:
             return {}
         texts = await self._store.batch_get_texts(list(dict.fromkeys(wanted)))
         for page, ids in page_ids.items():
-            page_text = _join_page(
-                [(cid, texts[cid].get("text", "")) for cid in ids if cid in texts]
+            page_text = (
+                _join_page([(cid, texts[cid].get("text", "")) for cid in ids if cid in texts])
+                if len(page_chunks.get(page, [])) <= MAX_PAGE_CHUNKS_FOR_PERIOD
+                and all(cid in texts for cid in ids)
+                else None
             )
-            whole = (
-                len(page_chunks.get(page, [])) <= MAX_PAGE_CHUNKS_FOR_PERIOD
-                and all(texts.get(cid, {}).get("text", "").strip() for cid in ids)
-                and _numbered_without_gaps(ids)
-            )
-            # From part of a page neither verdict is sure: an unread chunk may
-            # state a period still open (so not expired) or one that has ended
-            # (so not running). The page is kept and not boosted.
-            page_expired[page] = whole and has_expired(page_text, day)
-            page_running[page] = whole and is_running(page_text, day)
+            # Unless the whole page was read and rebuilt, neither verdict is
+            # sure: an unread chunk may state a period still open (so not
+            # expired) or one that has ended (so not running). Such a page is
+            # kept and not boosted.
+            whole = page_text is not None
+            page_expired[page] = page_text is not None and has_expired(page_text, day)
+            page_running[page] = page_text is not None and is_running(page_text, day)
             # Cache only a verdict from the whole page (the page is read again
             # next time), and only if no other search has since moved the cache
             # to another day or corpus while this one awaited the read.
