@@ -124,3 +124,16 @@ async def test_stored_pages_raises_on_a_failed_scan() -> None:
     error = ClientError({"Error": {"Code": "X", "Message": "m"}}, "Scan")
     with pytest.raises(DynamoAccessError):
         await stored_pages(MagicMock(scan=MagicMock(side_effect=error)))
+
+
+async def test_a_chunk_left_with_another_page_version_is_sent_again() -> None:
+    rows = [{**r, "pageVersion": "v2"} for r in _diff(40)]
+    rows[5] = {"chunkId": "h5#0", "sourceUrl": "https://a/5/"}  # row from before versions
+    vector = [{"chunkId": r["chunkId"], "pageVersion": "v2"} for r in rows]
+    vector[3] = {"chunkId": "h3#0", "pageVersion": "v1"}  # its restamp failed
+    vector[4] = {"chunkId": "h4#0"}  # stored before versions, never restamped
+    vector[5] = {"chunkId": "h5#0", "pageVersion": "v1"}
+    assert await find_unindexed(_table([rows]), _table([vector])) == {
+        "h3#0": "https://a/3/",
+        "h4#0": "https://a/4/",
+    }

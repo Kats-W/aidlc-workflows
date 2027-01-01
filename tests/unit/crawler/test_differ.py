@@ -134,3 +134,44 @@ async def test_stored_page_hashes_lists_each_page_once(diff_table) -> None:  # t
     chunks = [_chunk("a#0", "x"), _chunk("a#1", "y"), _chunk("b#0", "z")]
     await differ.commit(await differ.diff(chunks))
     assert await differ.stored_page_hashes() == {"a", "b"}
+
+
+def _page(texts: list[str]) -> list[ContentChunk]:
+    from src.crawler.parser import page_version
+
+    hashes = [DifferEngine.compute_hash(t) for t in texts]
+    version = page_version(hashes)
+    return [
+        ContentChunk(
+            chunk_id=f"p#{n}",
+            source_url="https://x/campaign/",
+            index=n,
+            text=t,
+            content_hash=h,
+            page_version=version,
+            page_chunks=len(texts),
+        )
+        for n, (t, h) in enumerate(zip(texts, hashes, strict=True))
+    ]
+
+
+async def test_diff_restamps_the_unchanged_chunks_of_a_changed_page(diff_table) -> None:  # type: ignore[no-untyped-def]
+    differ = DifferEngine(diff_table)
+    await differ.commit(await differ.diff(_page(["alpha", "beta"])))
+    result = await differ.diff(_page(["alpha", "beta-CHANGED"]))
+    assert [c.chunk_id for c in result.changed] == ["p#1"]
+    assert [c.chunk_id for c in result.restamped] == ["p#0"]
+    await differ.commit(result)
+    assert diff_table.get_item(Key={"chunkId": "p#0"})["Item"]["pageVersion"] == (
+        result.changed[0].page_version
+    )
+    assert (await differ.diff(_page(["alpha", "beta-CHANGED"]))).is_empty
+
+
+async def test_diff_restamps_a_row_stored_before_page_versions(diff_table) -> None:  # type: ignore[no-untyped-def]
+    differ = DifferEngine(diff_table)
+    await differ.commit(await differ.diff([_chunk("p#0", "alpha")]))  # no version
+    result = await differ.diff(_page(["alpha"]))
+    assert not result.changed
+    assert [c.chunk_id for c in result.restamped] == ["p#0"]
+    assert not result.is_empty

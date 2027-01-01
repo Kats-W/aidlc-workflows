@@ -12,6 +12,11 @@ overwrites its hash with :data:`UNINDEXED`, so the next crawl of the page
 classifies the chunk as changed and sends it again. Rows that no crawl can
 produce again (e.g. an ``http://`` URL, now always crawled as https) are
 deleted with :func:`forget`: they are not in the VectorStore either.
+
+A chunk stored with another page version than its ContentDiff row counts as
+missing too: an Embedder run failed to write the page's new version onto it,
+so the page would hold chunks of two fetches for good, and its period would
+never be judged (see ``src.vector_store.searcher``).
 """
 
 from __future__ import annotations
@@ -56,25 +61,38 @@ def _scan(table: Any, projection: str, segment: int = 0) -> list[dict[str, Any]]
 
 
 async def find_unindexed(diff_table: Any, vector_table: Any) -> dict[str, str] | None:
-    """Return ``{chunkId: sourceUrl}`` for ContentDiff chunks absent from the VectorStore.
+    """Return ``{chunkId: sourceUrl}`` for ContentDiff chunks the VectorStore lacks.
+
+    A chunk it lacks is absent from it, or stored there with another page
+    version than its ContentDiff row records.
 
     Returns ``None`` (and logs why) when the result looks implausible: an
     empty VectorStore, or more than :data:`MAX_MISSING_RATIO` of ContentDiff
     missing. Raises :class:`DynamoAccessError` if a scan fails.
     """
     diff_parts = [
-        asyncio.to_thread(_scan, diff_table, "chunkId, sourceUrl, contentHash", i)
+        asyncio.to_thread(_scan, diff_table, "chunkId, sourceUrl, contentHash, pageVersion", i)
         for i in range(_SEGMENTS)
     ]
-    vector_parts = [asyncio.to_thread(_scan, vector_table, "chunkId", i) for i in range(_SEGMENTS)]
+    vector_parts = [
+        asyncio.to_thread(_scan, vector_table, "chunkId, pageVersion", i) for i in range(_SEGMENTS)
+    ]
     parts = await asyncio.gather(*diff_parts, *vector_parts)
     diff_items = [item for part in parts[:_SEGMENTS] for item in part]
     vector_items = [item for part in parts[_SEGMENTS:] for item in part]
-    indexed = {item["chunkId"] for item in vector_items}
+    indexed = {item["chunkId"]: item.get("pageVersion", "") for item in vector_items}
+    # A row with no version predates page versions: only presence is compared.
+    stale = {
+        item["chunkId"]
+        for item in diff_items
+        if item["chunkId"] in indexed
+        and item.get("pageVersion")
+        and indexed[item["chunkId"]] != item["pageVersion"]
+    }
     missing = {
         item["chunkId"]: item.get("sourceUrl", "")
         for item in diff_items
-        if item["chunkId"] not in indexed
+        if item["chunkId"] not in indexed or item["chunkId"] in stale
     }
     # Rows marked by an earlier run and still missing: their page has not been
     # read successfully since (fetch failure, robots) or the Embedder keeps failing.
@@ -87,6 +105,7 @@ async def find_unindexed(diff_table: Any, vector_table: Any) -> dict[str, str] |
         "content_diff": len(diff_items),
         "vector_store": len(indexed),
         "missing": len(missing),
+        "stale_version": len(stale),
         "already_marked": still_marked,
     }
     if diff_items and not indexed:

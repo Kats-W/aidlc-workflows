@@ -2,8 +2,10 @@
 
 Receives a diff payload from the CrawlerLambda — chunks to upsert (with text)
 and chunk ids to delete — embeds each upsert chunk with Titan v2, and
-reconciles the VectorStore table. The payload may be passed directly (small
-diffs) or reference S3 (large diffs); both forms are supported.
+reconciles the VectorStore table. Chunks whose text is unchanged but whose
+page changed are only restamped with the page's new version. The payload may
+be passed directly (small diffs) or reference S3 (large diffs); both forms are
+supported.
 
 Each batch incrementally patches the S3 vector cache with its own upserts and
 deletes — O(batch size), independent of corpus size.
@@ -49,6 +51,8 @@ def _to_chunk(item: dict[str, Any]) -> ContentChunk:
         text=item.get("text", ""),
         content_hash=item.get("contentHash", ""),
         title=item.get("title", ""),
+        page_version=item.get("pageVersion", ""),
+        page_chunks=int(item.get("pageChunks", 0)),
     )
 
 
@@ -63,6 +67,7 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
     upserts = [_to_chunk(i) for i in payload.get("upsert", [])]
     deletes = [str(c) for c in payload.get("delete", [])]
+    restamps = payload.get("restamp", [])
 
     upserted = 0
     vectors: dict[str, np.ndarray] = {}
@@ -71,6 +76,13 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         await vector_store.upsert(chunk, vector)
         vectors[chunk.chunk_id] = np.asarray(vector, dtype=np.float32)
         upserted += 1
+
+    restamped = 0
+    for entry in restamps:
+        if await vector_store.restamp(
+            str(entry["chunkId"]), str(entry["pageVersion"]), int(entry["pageChunks"])
+        ):
+            restamped += 1
 
     for chunk_id in deletes:
         await vector_store.delete(chunk_id)
@@ -86,7 +98,7 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         except S3AccessError as exc:
             logger.warning("vector cache patch failed", extra={"error": str(exc)})
 
-    summary = {"upserted": upserted, "deleted": len(deletes)}
+    summary = {"upserted": upserted, "deleted": len(deletes), "restamped": restamped}
     logger.info("embedder finished", extra=summary)
     return summary
 

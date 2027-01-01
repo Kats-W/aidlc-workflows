@@ -675,3 +675,94 @@ async def test_campaign_question_reads_a_cross_reference_cut_at_a_chunk_end() ->
     s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
     hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
     assert [h.chunk_id for h in hits] == ["prod", "h#0"]
+
+
+def _versioned_store(rows: list[tuple[str, str, str, dict[str, str], list[float]]]) -> object:
+    """A store whose chunks carry ``pageVersion``/``pageChunks`` as stored."""
+    store = type("S", (), {})()
+    store.scan_all = AsyncMock(  # type: ignore[attr-defined]
+        return_value=[
+            {"chunkId": cid, "sourceUrl": url, "embedding": emb}
+            for cid, url, _, _, emb in rows
+        ]
+    )
+    texts = {cid: {"text": text, "title": "", **stamp} for cid, _, text, stamp, _ in rows}
+    store.batch_get_texts = AsyncMock(  # type: ignore[attr-defined]
+        side_effect=lambda ids: {cid: texts[cid] for cid in ids if cid in texts}
+    )
+    return store
+
+
+def _two_fetches() -> tuple[list[str], list[str]]:
+    """Chunks of an ended page and of its renewal, alike past the first chunk."""
+    rest = "".join(f"{i:04d}" for i in range(250))
+    old = _crawler_chunks(("2026年1月1日～2026年1月31日 " + "旧" * 1300)[:1300] + rest)
+    new = _crawler_chunks(("2026年12月1日～2027年1月31日 " + "新" * 1300)[:1300] + rest)
+    assert len(old) == len(new) == 2
+    assert old[1] == new[1]  # the second chunk is the same in both fetches
+    return old, new
+
+
+_RENEWED = "https://www.jibunbank.co.jp/campaign/2026/renewed/"
+
+
+def _renewed_rows(
+    first: str, second: str, stamps: tuple[dict[str, str], dict[str, str]]
+) -> list[tuple[str, str, str, dict[str, str], list[float]]]:
+    return [
+        ("h#0", _RENEWED, first, stamps[0], [1.0, 0.0, 0.0]),
+        ("h#1", _RENEWED, second, stamps[1], [0.0, 1.0, 0.0]),
+    ]
+
+
+def test_one_fetch_needs_one_version_and_its_chunk_count() -> None:
+    one = searcher_module._one_fetch
+    v1 = {"pageVersion": "v1", "pageChunks": "2"}
+    assert one([v1, v1])
+    assert one([{}, {}])  # stored before versions: left to the join
+    assert not one([v1, {"pageVersion": "v2", "pageChunks": "2"}])
+    assert not one([v1, {}])  # one chunk restamped, one not yet
+    assert not one([{"pageVersion": "v1", "pageChunks": "3"}] * 2)  # a chunk not yet stored
+    assert not one([{"pageVersion": "", "pageChunks": "2"}] * 2)
+
+
+@pytest.mark.parametrize(
+    "stamps",
+    [
+        ({"pageVersion": "old", "pageChunks": "2"}, {"pageVersion": "new", "pageChunks": "2"}),
+        ({"pageVersion": "new", "pageChunks": "3"}, {"pageVersion": "new", "pageChunks": "3"}),
+        ({}, {"pageVersion": "new", "pageChunks": "2"}),
+    ],
+)
+async def test_search_does_not_judge_a_page_mixing_two_fetches(
+    stamps: tuple[dict[str, str], dict[str, str]],
+) -> None:
+    # Mid-update, the ended fetch's first chunk sits beside the renewal's
+    # second. They join without a seam, so only the versions tell them apart.
+    old, new = _two_fetches()
+    assert searcher_module._join_page([("h#0", old[0]), ("h#1", new[1])]) is not None
+    s = CosineSimilaritySearcher(
+        _versioned_store(_renewed_rows(old[0], new[1], stamps))  # type: ignore[arg-type]
+    )
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY)
+    assert "h#0" in {h.chunk_id for h in hits}  # kept, not dropped as ended
+    assert s._page_expired == {}  # and nothing cached
+
+
+async def test_search_judges_a_page_whose_chunks_come_from_one_fetch() -> None:
+    old, new = _two_fetches()
+    one = {"pageVersion": "old", "pageChunks": "2"}
+    s = CosineSimilaritySearcher(
+        _versioned_store(_renewed_rows(old[0], old[1], (one, one)))  # type: ignore[arg-type]
+    )
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY)
+    assert hits == []
+    assert s._page_expired == {_RENEWED: True}
+
+    renewed = {"pageVersion": "new", "pageChunks": "2"}
+    s = CosineSimilaritySearcher(
+        _versioned_store(_renewed_rows(new[0], new[1], (renewed, renewed)))  # type: ignore[arg-type]
+    )
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
+    assert "h#0" in {h.chunk_id for h in hits}
+    assert s._page_running == {_RENEWED: True}

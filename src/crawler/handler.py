@@ -113,6 +113,8 @@ _VANISHED_MIN_COUNT: int = 20
 _VANISHED_MAX_RATIO: float = 0.2
 # Delete ids per Embedder invocation (~70 bytes each), far below the 1 MB limit.
 _EMBEDDER_DELETE_BATCH_SIZE = 2000
+# A restamp entry (id, page version, chunk count) is about 160 bytes.
+_EMBEDDER_RESTAMP_BATCH_SIZE = 1000
 # FAQ articles are read by id, from 1 to this many past the highest id stored,
 # so articles published since the last run are read too.
 _FAQ_SWEEP_HOST = "help.jibunbank.co.jp"
@@ -500,16 +502,23 @@ def _invoke_embedder(result: DiffResult) -> None:
             "text": c.text,
             "contentHash": c.content_hash,
             "title": c.title,
+            "pageVersion": c.page_version,
+            "pageChunks": c.page_chunks,
         }
         for c in (*result.added, *result.changed)
+    ]
+    restamp_items = [
+        {"chunkId": c.chunk_id, "pageVersion": c.page_version, "pageChunks": c.page_chunks}
+        for c in result.restamped
     ]
     deletes = list(result.deleted)
     client = boto3.client("lambda")
 
-    # Upserts go 50 to a batch, deletes 2,000, side by side.
+    # Upserts go 50 to a batch, deletes 2,000 and restamps 1,000, side by side.
     batch_count = max(
         -(-len(upsert_items) // _EMBEDDER_BATCH_SIZE),
         -(-len(deletes) // _EMBEDDER_DELETE_BATCH_SIZE),
+        -(-len(restamp_items) // _EMBEDDER_RESTAMP_BATCH_SIZE),
         1,
     )
     for i in range(batch_count):
@@ -517,7 +526,13 @@ def _invoke_embedder(result: DiffResult) -> None:
         upsert_batch = upsert_items[batch_start : batch_start + _EMBEDDER_BATCH_SIZE]
         delete_start = i * _EMBEDDER_DELETE_BATCH_SIZE
         delete_batch = deletes[delete_start : delete_start + _EMBEDDER_DELETE_BATCH_SIZE]
-        payload = {"upsert": upsert_batch, "delete": delete_batch}
+        restamp_start = i * _EMBEDDER_RESTAMP_BATCH_SIZE
+        restamp_batch = restamp_items[
+            restamp_start : restamp_start + _EMBEDDER_RESTAMP_BATCH_SIZE
+        ]
+        payload: dict[str, Any] = {"upsert": upsert_batch, "delete": delete_batch}
+        if restamp_batch:
+            payload["restamp"] = restamp_batch
         client.invoke(
             FunctionName=function_name,
             InvocationType="Event",  # asynchronous
@@ -529,6 +544,7 @@ def _invoke_embedder(result: DiffResult) -> None:
                 "batch_start": batch_start,
                 "upsert_count": len(upsert_batch),
                 "delete_count": len(delete_batch),
+                "restamp_count": len(restamp_batch),
             },
         )
 
@@ -701,6 +717,7 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         "added": len(result.added),
         "changed": len(result.changed),
         "deleted": len(result.deleted),
+        "restamped": len(result.restamped),
         "remaining_queue": len(queue),
         "faq_not_found": len(missing_faq_hashes),
         "faq_not_found_stored": len(missing_stored),

@@ -583,11 +583,11 @@ async def test_a_marked_chunk_comes_back_as_changed_and_a_dropped_one_as_deleted
     from src.crawler.reconcile import UNINDEXED
 
     differ = DifferEngine(MagicMock())
-    stored = {"p#0": UNINDEXED, "p#1": UNINDEXED}
+    stored = {"p#0": (UNINDEXED, ""), "p#1": (UNINDEXED, "")}
     chunk = ContentChunk(
         chunk_id="p#0", source_url="https://a/", index=0, text="t", content_hash="real", title=""
     )
-    with patch.object(differ, "_load_stored_hashes", AsyncMock(return_value=stored)):
+    with patch.object(differ, "_load_stored", AsyncMock(return_value=stored)):
         result = await differ.diff([chunk], {"p"})
     assert [c.chunk_id for c in result.changed] == ["p#0"]
     assert result.deleted == ["p#1"]
@@ -1133,3 +1133,32 @@ async def test_links_to_the_www_help_host_are_recorded_under_the_swept_host() ->
     html = b'<a href="https://www.help.jibunbank.co.jp/faq_detail.html?id=5&page=2">t</a>'
     h._record_faq_links(log, ContentParser(), html, "https://www.jibunbank.co.jp/a/")
     assert log.links == {f"{_FAQ}5": {"https://www.jibunbank.co.jp/a/": "t"}}
+
+
+def test_invoke_embedder_sends_page_versions_and_restamps(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from src.crawler.handler import _EMBEDDER_RESTAMP_BATCH_SIZE
+
+    monkeypatch.setenv("EMBEDDER_FUNCTION_NAME", "embedder-fn")
+    changed = [
+        ContentChunk(chunk_id="p#1", source_url="https://x/", index=1, text="t",
+                     content_hash="h1", page_version="v2", page_chunks=2)
+    ]
+    restamped = [
+        ContentChunk(chunk_id=f"q{i}#0", source_url="https://x/", index=0, text="t",
+                     content_hash="h", page_version="v2", page_chunks=2)
+        for i in range(_EMBEDDER_RESTAMP_BATCH_SIZE + 1)
+    ]
+    lambda_client = MagicMock()
+    with patch("src.crawler.handler.boto3.client", return_value=lambda_client):
+        _invoke_embedder(
+            DiffResult(added=[], changed=changed, deleted=[], restamped=restamped)
+        )
+    payloads = [
+        json.loads(call.kwargs["Payload"].decode("utf-8"))
+        for call in lambda_client.invoke.call_args_list
+    ]
+    assert payloads[0]["upsert"][0]["pageVersion"] == "v2"
+    assert payloads[0]["upsert"][0]["pageChunks"] == 2
+    assert [len(p["restamp"]) for p in payloads] == [_EMBEDDER_RESTAMP_BATCH_SIZE, 1]
+    assert payloads[1]["restamp"][0] == {"chunkId": f"q{_EMBEDDER_RESTAMP_BATCH_SIZE}#0",
+                                         "pageVersion": "v2", "pageChunks": 2}
