@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import deque
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 from botocore.exceptions import ClientError
@@ -583,11 +583,11 @@ async def test_a_marked_chunk_comes_back_as_changed_and_a_dropped_one_as_deleted
     from src.crawler.reconcile import UNINDEXED
 
     differ = DifferEngine(MagicMock())
-    stored = {"p#0": UNINDEXED, "p#1": UNINDEXED}
+    stored = {"p#0": (UNINDEXED, ""), "p#1": (UNINDEXED, "")}
     chunk = ContentChunk(
         chunk_id="p#0", source_url="https://a/", index=0, text="t", content_hash="real", title=""
     )
-    with patch.object(differ, "_load_stored_hashes", AsyncMock(return_value=stored)):
+    with patch.object(differ, "_load_stored", AsyncMock(return_value=stored)):
         result = await differ.diff([chunk], {"p"})
     assert [c.chunk_id for c in result.changed] == ["p#0"]
     assert result.deleted == ["p#1"]
@@ -1133,3 +1133,132 @@ async def test_links_to_the_www_help_host_are_recorded_under_the_swept_host() ->
     html = b'<a href="https://www.help.jibunbank.co.jp/faq_detail.html?id=5&page=2">t</a>'
     h._record_faq_links(log, ContentParser(), html, "https://www.jibunbank.co.jp/a/")
     assert log.links == {f"{_FAQ}5": {"https://www.jibunbank.co.jp/a/": "t"}}
+
+
+def test_invoke_embedder_sends_page_versions_and_restamps(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from src.crawler.handler import _EMBEDDER_RESTAMP_BATCH_SIZE
+
+    monkeypatch.setenv("EMBEDDER_FUNCTION_NAME", "embedder-fn")
+    changed = [
+        ContentChunk(chunk_id="p#1", source_url="https://x/", index=1, text="t",
+                     content_hash="h1", page_version="v2", page_chunks=2)
+    ]
+    restamped = [
+        ContentChunk(chunk_id=f"q{i}#0", source_url="https://x/", index=0, text="t",
+                     content_hash="h", page_version="v2", page_chunks=2)
+        for i in range(_EMBEDDER_RESTAMP_BATCH_SIZE + 1)
+    ]
+    lambda_client = MagicMock()
+    with patch("src.crawler.handler.boto3.client", return_value=lambda_client):
+        _invoke_embedder(
+            DiffResult(added=[], changed=changed, deleted=[], restamped=restamped)
+        )
+    payloads = [
+        json.loads(call.kwargs["Payload"].decode("utf-8"))
+        for call in lambda_client.invoke.call_args_list
+    ]
+    assert payloads[0]["upsert"][0]["pageVersion"] == "v2"
+    assert payloads[0]["upsert"][0]["pageChunks"] == 2
+    assert [len(p["restamp"]) for p in payloads] == [_EMBEDDER_RESTAMP_BATCH_SIZE, 1]
+    assert payloads[1]["restamp"][0] == {"chunkId": f"q{_EMBEDDER_RESTAMP_BATCH_SIZE}#0",
+                                         "contentHash": "h", "pageVersion": "v2",
+                                         "pageChunks": 2}
+
+
+def test_embedder_payloads_stay_under_the_size_limit() -> None:
+    from src.crawler.handler import _EMBEDDER_PAYLOAD_MAX_BYTES, _embedder_payloads
+
+    # 50 chunks of 1,500 Japanese characters, with long titles, come close to
+    # 1 MB alone; with 1,000 restamps beside them they went over.
+    upserts = [
+        {"chunkId": f"p{i}#0", "sourceUrl": "https://x/", "index": 0, "text": "あ" * 1500,
+         "contentHash": "h" * 64, "title": "い" * 1500, "pageVersion": "v" * 64, "pageChunks": 1}
+        for i in range(120)
+    ]
+    restamps = [
+        {"chunkId": f"q{i}#0", "contentHash": "h" * 64, "pageVersion": "v" * 64, "pageChunks": 2}
+        for i in range(1500)
+    ]
+    deletes = [f"d{i}#0" for i in range(2500)]
+    payloads = _embedder_payloads(upserts, deletes, restamps)
+    assert all(
+        len(json.dumps(p).encode("utf-8")) <= _EMBEDDER_PAYLOAD_MAX_BYTES for p in payloads
+    )
+    assert [u for p in payloads for u in p["upsert"]] == upserts
+    assert [d for p in payloads for d in p["delete"]] == deletes
+    assert [r for p in payloads for r in p.get("restamp", [])] == restamps
+    assert all(len(p["upsert"]) <= 50 for p in payloads)
+    assert _embedder_payloads([], [], []) == [{"upsert": [], "delete": []}]
+
+
+async def test_a_stale_chunk_on_an_unreachable_url_is_not_forgotten(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from unittest.mock import AsyncMock
+
+    from src.crawler import handler as h
+
+    monkeypatch.setenv("VECTOR_STORE_TABLE_NAME", "v")
+    missing = {"gone#0": "http://www.jibunbank.co.jp/a/", "stale#0": "http://www.jibunbank.co.jp/b/"}
+
+    async def find(diff: object, vector: object, stale: set[str]) -> dict[str, str]:
+        stale.add("stale#0")  # still in the VectorStore
+        return missing
+
+    forget = AsyncMock()
+    with (
+        patch.object(h.boto3, "resource"),
+        patch.object(h, "find_unindexed", find),
+        patch.object(h, "mark_unindexed", AsyncMock()),
+        patch.object(h, "forget", forget),
+    ):
+        await h._unindexed_page_urls(MagicMock(), {"www.jibunbank.co.jp"})
+    forget.assert_awaited_once_with(ANY, ["gone#0"])
+
+
+async def test_at_most_max_stale_per_run_stale_chunks_are_resent(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from unittest.mock import AsyncMock
+
+    from src.crawler import handler as h
+
+    monkeypatch.setenv("VECTOR_STORE_TABLE_NAME", "v")
+    monkeypatch.setattr(h, "MAX_STALE_PER_RUN", 3)
+    base = "https://www.jibunbank.co.jp"
+    found = {f"s{i}#0": f"{base}/s{i}/" for i in range(10)}
+    found["gone#0"] = f"{base}/gone/"
+    found["off#0"] = "http://www.jibunbank.co.jp/off/"  # stale, but no crawl reads it
+
+    async def find(diff: object, vector: object, stale: set[str]) -> dict[str, str]:
+        stale.update(cid for cid in found if cid != "gone#0")
+        return found
+
+    mark, forget = AsyncMock(), AsyncMock()
+    with (
+        patch.object(h.boto3, "resource"),
+        patch.object(h, "find_unindexed", find),
+        patch.object(h, "mark_unindexed", mark),
+        patch.object(h, "forget", forget),
+    ):
+        await h._unindexed_page_urls(MagicMock(), {"www.jibunbank.co.jp"})
+    assert mark.await_args is not None
+    marked = mark.await_args.args[1]
+    assert "gone#0" in marked  # absent chunks are not capped
+    assert len([cid for cid in marked if cid.startswith("s")]) == 3
+    assert "off#0" not in marked  # the places go to chunks a crawl can read
+    forget.assert_awaited_once_with(ANY, [])
+
+
+def test_cap_stale_picks_whole_pages() -> None:
+    from src.crawler import handler as h
+
+    base = "https://www.jibunbank.co.jp"
+    resend = {f"p{p}#{c}": f"{base}/p{p}/" for p in range(40) for c in range(20)}
+    resend["gone#0"] = f"{base}/gone/"
+    stale = set(resend) - {"gone#0"}
+    for _ in range(20):
+        kept = h._cap_stale(resend, stale)
+        assert "gone#0" in kept
+        per_page: dict[str, int] = {}
+        for cid, url in kept.items():
+            if cid in stale:
+                per_page[url] = per_page.get(url, 0) + 1
+        assert set(per_page.values()) == {20}  # no page is resent in part
+        assert sum(per_page.values()) == h.MAX_STALE_PER_RUN

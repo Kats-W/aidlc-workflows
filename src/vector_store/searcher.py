@@ -9,6 +9,7 @@ risk on cache load.
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import os
@@ -22,6 +23,7 @@ import numpy as np
 from aws_lambda_powertools import Logger
 
 from src.common.errors import SearchError
+from src.crawler.parser import page_version
 from src.vector_store.store import VectorStore
 from src.vector_store.time_bound import (
     has_expired,
@@ -105,6 +107,31 @@ def _chunk_index(chunk_id: str) -> int | None:
 def _chunk_order(chunk_id: str) -> int:
     index = _chunk_index(chunk_id)
     return -1 if index is None else index
+
+
+def _one_fetch(entries: list[dict[str, str]]) -> bool:
+    """Tell whether a page's stored chunks, in order, all come from one fetch of it.
+
+    The crawler stamps every chunk of a fetch with the page's version (the
+    hash of its chunks' hashes) and chunk count. While a crawl's update is
+    being written, a page can hold chunks of two fetches, which may still join
+    up seamlessly; read as one page, the mix could state a period the page
+    never had. So the chunks must carry one version, be as many as that fetch
+    cut, and hash to that version: a stamp put on text it does not match is
+    caught too. Chunks stored before versions existed carry none: they are
+    left to :func:`_join_page` alone.
+    """
+    versions = {entry.get("pageVersion") for entry in entries}
+    if versions == {None}:
+        return True
+    if len(versions) != 1 or not next(iter(versions)):
+        return False
+    if not all(entry.get("pageChunks") == str(len(entries)) for entry in entries):
+        return False
+    hashes = [
+        hashlib.sha256(entry.get("text", "").encode("utf-8")).hexdigest() for entry in entries
+    ]
+    return page_version(hashes) == next(iter(versions))
 
 
 def _join_page(chunks: list[tuple[str, str]]) -> str | None:
@@ -340,15 +367,17 @@ class CosineSimilaritySearcher:
         texts = await self._store.batch_get_texts(list(dict.fromkeys(wanted)))
         for page, ids in page_ids.items():
             page_text = (
-                _join_page([(cid, texts[cid].get("text", "")) for cid in ids if cid in texts])
+                _join_page([(cid, texts[cid].get("text", "")) for cid in ids])
                 if len(page_chunks.get(page, [])) <= MAX_PAGE_CHUNKS_FOR_PERIOD
                 and all(cid in texts for cid in ids)
+                and _one_fetch([texts[cid] for cid in ids])
                 else None
             )
-            # Unless the whole page was read and rebuilt, neither verdict is
-            # sure: an unread chunk may state a period still open (so not
-            # expired) or one that has ended (so not running). Such a page is
-            # kept and not boosted.
+            # Unless the whole page, from one fetch, was read and rebuilt,
+            # neither verdict is sure: an unread chunk may state a period still
+            # open (so not expired) or one that has ended (so not running), and
+            # a mix of two fetches may state a period the page never had. Such a
+            # page is kept and not boosted.
             whole = page_text is not None
             page_expired[page] = page_text is not None and has_expired(page_text, day)
             page_running[page] = page_text is not None and is_running(page_text, day)

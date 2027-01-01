@@ -77,7 +77,13 @@ from src.common.errors import (
 from src.crawler.differ import DifferEngine, DiffResult
 from src.crawler.faq_links import FaqLinkLog, FaqLinkLogStore, send_report
 from src.crawler.parser import ContentChunk, ContentParser
-from src.crawler.reconcile import find_unindexed, forget, mark_unindexed, stored_pages
+from src.crawler.reconcile import (
+    MAX_STALE_PER_RUN,
+    find_unindexed,
+    forget,
+    mark_unindexed,
+    stored_pages,
+)
 from src.crawler.robots import USER_AGENT, RobotsTxtGuard
 from src.crawler.s3_store import S3ContentStore
 from src.crawler.scope import drop_reason, judged_on_fetch, skip_reason
@@ -113,6 +119,10 @@ _VANISHED_MIN_COUNT: int = 20
 _VANISHED_MAX_RATIO: float = 0.2
 # Delete ids per Embedder invocation (~70 bytes each), far below the 1 MB limit.
 _EMBEDDER_DELETE_BATCH_SIZE = 2000
+# A restamp entry (id, page version, chunk count) is about 160 bytes.
+_EMBEDDER_RESTAMP_BATCH_SIZE = 1000
+# Serialized payload bound, with room under the 1 MB asynchronous invoke limit.
+_EMBEDDER_PAYLOAD_MAX_BYTES = 900_000
 # FAQ articles are read by id, from 1 to this many past the highest id stored,
 # so articles published since the last run are read too.
 _FAQ_SWEEP_HOST = "help.jibunbank.co.jp"
@@ -270,6 +280,28 @@ def _host_of(url: str) -> str | None:
         return None
 
 
+def _cap_stale(resend: dict[str, str], stale: set[str]) -> dict[str, str]:
+    """Keep the stale chunks of pages picked at random, up to ``MAX_STALE_PER_RUN``.
+
+    A stale chunk is resent to be embedded again, so a large backlog drains
+    over runs. Whole pages are picked, as a page is judged only once all its
+    chunks carry one version; at random, so pages that keep failing to load
+    do not hold the places of the others. Absent chunks are all kept.
+    """
+    pages: dict[str, list[str]] = {}
+    for cid, url in resend.items():
+        if cid in stale:
+            pages.setdefault(url, []).append(cid)
+    if sum(len(ids) for ids in pages.values()) <= MAX_STALE_PER_RUN:
+        return resend
+    kept: set[str] = set()
+    for url in random.sample(sorted(pages), len(pages)):
+        if kept and len(kept) + len(pages[url]) > MAX_STALE_PER_RUN:
+            continue
+        kept.update(pages[url])
+    return {cid: url for cid, url in resend.items() if cid not in stale or cid in kept}
+
+
 async def _unindexed_page_urls(diff_table: Any, allowed_hosts: set[str]) -> list[str]:
     """Mark ContentDiff chunks the VectorStore lacks to be sent again; return their pages.
 
@@ -281,7 +313,8 @@ async def _unindexed_page_urls(diff_table: Any, allowed_hosts: set[str]) -> list
     """
     try:
         vector_table = boto3.resource("dynamodb").Table(os.environ["VECTOR_STORE_TABLE_NAME"])
-        missing = await find_unindexed(diff_table, vector_table)
+        stale: set[str] = set()
+        missing = await find_unindexed(diff_table, vector_table, stale)
         if not missing:
             return []
         resend = {
@@ -291,7 +324,10 @@ async def _unindexed_page_urls(diff_table: Any, allowed_hosts: set[str]) -> list
             and _normalize_url(url) == url
             and skip_reason(url) is None
         }
-        unreachable = sorted(missing.keys() - resend.keys())
+        resend = _cap_stale(resend, stale)
+        # A stale chunk is still stored: its row is kept, so that the crawl
+        # can send its delete once the page no longer yields it.
+        unreachable = sorted(missing.keys() - resend.keys() - stale)
         await mark_unindexed(diff_table, resend)
     except Exception:
         logger.exception("reconcile failed; skipped this run")
@@ -500,24 +536,24 @@ def _invoke_embedder(result: DiffResult) -> None:
             "text": c.text,
             "contentHash": c.content_hash,
             "title": c.title,
+            "pageVersion": c.page_version,
+            "pageChunks": c.page_chunks,
         }
         for c in (*result.added, *result.changed)
+    ]
+    restamp_items = [
+        {
+            "chunkId": c.chunk_id,
+            "contentHash": c.content_hash,
+            "pageVersion": c.page_version,
+            "pageChunks": c.page_chunks,
+        }
+        for c in result.restamped
     ]
     deletes = list(result.deleted)
     client = boto3.client("lambda")
 
-    # Upserts go 50 to a batch, deletes 2,000, side by side.
-    batch_count = max(
-        -(-len(upsert_items) // _EMBEDDER_BATCH_SIZE),
-        -(-len(deletes) // _EMBEDDER_DELETE_BATCH_SIZE),
-        1,
-    )
-    for i in range(batch_count):
-        batch_start = i * _EMBEDDER_BATCH_SIZE
-        upsert_batch = upsert_items[batch_start : batch_start + _EMBEDDER_BATCH_SIZE]
-        delete_start = i * _EMBEDDER_DELETE_BATCH_SIZE
-        delete_batch = deletes[delete_start : delete_start + _EMBEDDER_DELETE_BATCH_SIZE]
-        payload = {"upsert": upsert_batch, "delete": delete_batch}
+    for payload in _embedder_payloads(upsert_items, deletes, restamp_items):
         client.invoke(
             FunctionName=function_name,
             InvocationType="Event",  # asynchronous
@@ -526,11 +562,50 @@ def _invoke_embedder(result: DiffResult) -> None:
         logger.info(
             "embedder batch invoked",
             extra={
-                "batch_start": batch_start,
-                "upsert_count": len(upsert_batch),
-                "delete_count": len(delete_batch),
+                "upsert_count": len(payload["upsert"]),
+                "delete_count": len(payload["delete"]),
+                "restamp_count": len(payload.get("restamp", [])),
             },
         )
+
+
+def _embedder_payloads(
+    upserts: list[dict[str, Any]], deletes: list[str], restamps: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Split the diff into Embedder payloads, in order, each under the size limit.
+
+    A payload holds at most 50 upserts, 2,000 deletes and 1,000 restamps, and
+    at most :data:`_EMBEDDER_PAYLOAD_MAX_BYTES` once serialized: 50 chunks of
+    Japanese text can alone come close to the 1 MB limit.
+    """
+    kinds: list[tuple[str, list[Any], int]] = [
+        ("upsert", upserts, _EMBEDDER_BATCH_SIZE),
+        ("delete", deletes, _EMBEDDER_DELETE_BATCH_SIZE),
+        ("restamp", restamps, _EMBEDDER_RESTAMP_BATCH_SIZE),
+    ]
+    sizes = {
+        name: [len(json.dumps(item).encode("utf-8")) + 2 for item in items]
+        for name, items, _ in kinds
+    }
+    taken = dict.fromkeys(sizes, 0)
+    payloads: list[dict[str, Any]] = []
+    while not payloads or any(taken[name] < len(items) for name, items, _ in kinds):
+        payload: dict[str, Any] = {"upsert": [], "delete": []}
+        empty = used = len(json.dumps(payload)) + len(', "restamp": []')
+        for name, items, cap in kinds:
+            part: list[Any] = []
+            while taken[name] < len(items) and len(part) < cap:
+                size = sizes[name][taken[name]]
+                # The first item of a payload always goes, so each one holds some.
+                if used + size > _EMBEDDER_PAYLOAD_MAX_BYTES and used > empty:
+                    break
+                part.append(items[taken[name]])
+                used += size
+                taken[name] += 1
+            if part or name != "restamp":
+                payload[name] = part
+        payloads.append(payload)
+    return payloads
 
 
 async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
@@ -701,6 +776,7 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         "added": len(result.added),
         "changed": len(result.changed),
         "deleted": len(result.deleted),
+        "restamped": len(result.restamped),
         "remaining_queue": len(queue),
         "faq_not_found": len(missing_faq_hashes),
         "faq_not_found_stored": len(missing_stored),

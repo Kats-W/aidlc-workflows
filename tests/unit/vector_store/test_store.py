@@ -183,3 +183,47 @@ async def test_batch_get_texts_gives_up_on_keys_never_processed(
         "UnprocessedKeys": kw["RequestItems"],
     }
     assert await store.batch_get_texts(["a#0"]) == {}
+
+
+async def test_page_version_is_stored_read_and_restamped(vector_table) -> None:  # type: ignore[no-untyped-def]
+    store = VectorStore(table=vector_table)
+    chunk = ContentChunk(
+        chunk_id="p#0", source_url="https://x/", index=0, text="t", content_hash="h",
+        page_version="v1", page_chunks=2,
+    )
+    await store.upsert(chunk, [0.1, 0.2])
+    await store.upsert(_chunk("old#0"), [0.1, 0.2])  # stored before versions
+    texts = await store.batch_get_texts(["p#0", "old#0"])
+    assert texts["p#0"] == {"text": "t", "title": "", "pageVersion": "v1", "pageChunks": "2"}
+    assert texts["old#0"] == {"text": "text-old#0", "title": ""}
+
+    assert await store.restamp("p#0", "h", "v2", 3)
+    item = vector_table.get_item(Key={"chunkId": "p#0"})["Item"]
+    assert (item["pageVersion"], item["pageChunks"], item["text"]) == ("v2", 3, "t")
+    assert item["embedding"] == [Decimal("0.1"), Decimal("0.2")]
+    # Stored with other text than the new fetch's: the version is not written.
+    assert not await store.restamp("p#0", "other", "v3", 3)
+    assert vector_table.get_item(Key={"chunkId": "p#0"})["Item"]["pageVersion"] == "v2"
+
+
+async def test_restamp_makes_no_row_for_a_chunk_not_stored(vector_table) -> None:  # type: ignore[no-untyped-def]
+    store = VectorStore(table=vector_table)
+    assert not await store.restamp("missing#0", "h", "v1", 1)
+    assert "Item" not in vector_table.get_item(Key={"chunkId": "missing#0"})
+
+
+async def test_a_restamp_timeout_is_a_dynamo_access_error(vector_table) -> None:  # type: ignore[no-untyped-def]
+    from unittest.mock import patch
+
+    from botocore.exceptions import ReadTimeoutError
+
+    from src.common.errors import DynamoAccessError
+
+    store = VectorStore(table=vector_table)
+    with (
+        patch.object(
+            vector_table, "update_item", side_effect=ReadTimeoutError(endpoint_url="x")
+        ),
+        pytest.raises(DynamoAccessError),
+    ):
+        await store.restamp("p#0", "h", "v", 1)

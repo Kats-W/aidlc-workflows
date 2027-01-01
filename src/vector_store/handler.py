@@ -2,8 +2,10 @@
 
 Receives a diff payload from the CrawlerLambda — chunks to upsert (with text)
 and chunk ids to delete — embeds each upsert chunk with Titan v2, and
-reconciles the VectorStore table. The payload may be passed directly (small
-diffs) or reference S3 (large diffs); both forms are supported.
+reconciles the VectorStore table. Chunks whose text is unchanged but whose
+page changed are only restamped with the page's new version. The payload may
+be passed directly (small diffs) or reference S3 (large diffs); both forms are
+supported.
 
 Each batch incrementally patches the S3 vector cache with its own upserts and
 deletes — O(batch size), independent of corpus size.
@@ -19,7 +21,7 @@ import numpy as np
 from aws_lambda_powertools import Logger
 
 from src.common.bedrock_client import BedrockClient
-from src.common.errors import S3AccessError
+from src.common.errors import DynamoAccessError, S3AccessError
 from src.crawler.parser import ContentChunk
 from src.crawler.s3_store import S3ContentStore
 from src.vector_store.store import VectorStore
@@ -49,6 +51,8 @@ def _to_chunk(item: dict[str, Any]) -> ContentChunk:
         text=item.get("text", ""),
         content_hash=item.get("contentHash", ""),
         title=item.get("title", ""),
+        page_version=item.get("pageVersion", ""),
+        page_chunks=int(item.get("pageChunks", 0)),
     )
 
 
@@ -63,6 +67,7 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
 
     upserts = [_to_chunk(i) for i in payload.get("upsert", [])]
     deletes = [str(c) for c in payload.get("delete", [])]
+    restamps = payload.get("restamp", [])
 
     upserted = 0
     vectors: dict[str, np.ndarray] = {}
@@ -86,7 +91,25 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         except S3AccessError as exc:
             logger.warning("vector cache patch failed", extra={"error": str(exc)})
 
-    summary = {"upserted": upserted, "deleted": len(deletes)}
+    # Restamps go last, and one that fails is only logged: a failure must not
+    # keep the chunks embedded above out of the vector cache, nor have the
+    # whole event retried. Reconcile resends a chunk left with an old version.
+    restamped = 0
+    for entry in restamps:
+        try:
+            if await vector_store.restamp(
+                str(entry["chunkId"]),
+                str(entry.get("contentHash", "")),
+                str(entry["pageVersion"]),
+                int(entry["pageChunks"]),
+            ):
+                restamped += 1
+        except DynamoAccessError as exc:
+            logger.warning(
+                "restamp failed", extra={"chunk_id": entry.get("chunkId"), "error": str(exc)}
+            )
+
+    summary = {"upserted": upserted, "deleted": len(deletes), "restamped": restamped}
     logger.info("embedder finished", extra=summary)
     return summary
 

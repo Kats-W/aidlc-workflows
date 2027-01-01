@@ -60,7 +60,14 @@ async def test_empty_content_diff_returns_empty() -> None:
 async def test_skips_when_too_many_are_missing() -> None:
     rows = _diff(100)
     vector = _table([[{"chunkId": r["chunkId"]} for r in rows[:90]]])
-    assert await find_unindexed(_table([rows]), vector) is None
+    assert await find_unindexed(_table([rows]), vector) == {}
+
+
+async def test_past_the_missing_ratio_the_stale_ones_are_still_returned() -> None:
+    rows = [{**r, "pageVersion": "v2"} for r in _diff(100)]
+    vector = [{"chunkId": r["chunkId"], "pageVersion": "v1" if i == 0 else "v2"}
+              for i, r in enumerate(rows[:90])]
+    assert await find_unindexed(_table([rows]), _table([vector])) == {"h0#0": "https://a/0/"}
 
 
 async def test_scan_failure_raises_dynamo_access_error() -> None:
@@ -124,3 +131,45 @@ async def test_stored_pages_raises_on_a_failed_scan() -> None:
     error = ClientError({"Error": {"Code": "X", "Message": "m"}}, "Scan")
     with pytest.raises(DynamoAccessError):
         await stored_pages(MagicMock(scan=MagicMock(side_effect=error)))
+
+
+async def test_a_chunk_left_with_another_page_version_is_sent_again() -> None:
+    rows = [{**r, "pageVersion": "v2"} for r in _diff(40)]
+    rows[5] = {"chunkId": "h5#0", "sourceUrl": "https://a/5/"}  # row from before versions
+    vector = [{"chunkId": r["chunkId"], "pageVersion": "v2"} for r in rows]
+    vector[3] = {"chunkId": "h3#0", "pageVersion": "v1"}  # its restamp failed
+    vector[4] = {"chunkId": "h4#0"}  # stored before versions, never restamped
+    vector[5] = {"chunkId": "h5#0", "pageVersion": "v1"}
+    assert await find_unindexed(_table([rows]), _table([vector])) == {
+        "h3#0": "https://a/3/",
+        "h4#0": "https://a/4/",
+    }
+
+
+async def test_stale_versions_do_not_stop_the_repair() -> None:
+    rows = [{**r, "pageVersion": "v2"} for r in _diff(100)]
+    # 20% of the chunks kept the old version (a lost batch of restamps), and
+    # one is absent: the absent one is still repaired.
+    vector = [
+        {"chunkId": r["chunkId"], "pageVersion": "v1" if i < 20 else "v2"}
+        for i, r in enumerate(rows) if i != 50
+    ]
+    stale: set[str] = set()
+    found = await find_unindexed(_table([rows]), _table([vector]), stale)
+    assert found is not None
+    assert "h50#0" in found
+    assert len(found) == 1 + 20
+    assert stale == {f"h{i}#0" for i in range(20)}
+
+
+async def test_a_marked_chunk_still_stored_stays_to_be_resent() -> None:
+    # Marked stale last run (which dropped its version), then its page failed
+    # to load: it is sent again, and reported as stored.
+    rows = _diff(40)
+    rows[2] = {**rows[2], "contentHash": UNINDEXED}
+    vector = [{"chunkId": r["chunkId"], "pageVersion": "v1"} for r in rows]
+    stale: set[str] = set()
+    assert await find_unindexed(_table([rows]), _table([vector]), stale) == {
+        "h2#0": "https://a/2/"
+    }
+    assert stale == {"h2#0"}

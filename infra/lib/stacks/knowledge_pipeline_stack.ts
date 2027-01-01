@@ -242,6 +242,7 @@ export class KnowledgePipelineStack extends cdk.Stack {
     cmk.grantEncryptDecrypt(crawlerRole);
 
     // Embedder: read/write VectorStore, read S3 content, invoke Bedrock embed.
+    // UpdateItem writes a page's new version onto a chunk whose text is unchanged.
     embedderRole.addToPolicy(
       new iam.PolicyStatement({
         sid: 'VectorStoreReadWrite',
@@ -249,6 +250,7 @@ export class KnowledgePipelineStack extends cdk.Stack {
         actions: [
           'dynamodb:GetItem',
           'dynamodb:PutItem',
+          'dynamodb:UpdateItem',
           'dynamodb:DeleteItem',
           'dynamodb:Scan',
           'dynamodb:Query',

@@ -46,6 +46,10 @@ class ContentChunk:
         index: Zero-based position of this chunk within the page.
         text: The chunk's plain text.
         content_hash: SHA-256 hex digest of ``text`` (diff fingerprint).
+        page_version: The page's version: the SHA-256 of its chunks' hashes in
+            order. Every chunk cut from one fetch of the page carries the same
+            value, so a reader can tell chunks of one fetch from a mix of two.
+        page_chunks: How many chunks that fetch of the page was cut into.
     """
 
     chunk_id: str
@@ -55,6 +59,13 @@ class ContentChunk:
     content_hash: str = field(default="")
     #: The page's <title> (for human-readable source attribution in the UI).
     title: str = field(default="")
+    page_version: str = field(default="")
+    page_chunks: int = field(default=0)
+
+
+def page_version(content_hashes: list[str]) -> str:
+    """Return a page's version from its chunks' ``content_hash`` values, in order."""
+    return hashlib.sha256("\n".join(content_hashes).encode("utf-8")).hexdigest()
 
 
 class ContentParser:
@@ -86,16 +97,21 @@ class ContentParser:
         title = self._extract_title(raw_html)
 
         url_hash = self.compute_hash(source_url)
+        pieces = self._chunk(text, self._max_chars)
+        hashes = [self.compute_hash(piece) for piece in pieces]
+        version = page_version(hashes)
         chunks: list[ContentChunk] = []
-        for index, piece in enumerate(self._chunk(text, self._max_chars)):
+        for index, (piece, digest) in enumerate(zip(pieces, hashes, strict=True)):
             chunks.append(
                 ContentChunk(
                     chunk_id=f"{url_hash}#{index}",
                     source_url=source_url,
                     index=index,
                     text=piece,
-                    content_hash=self.compute_hash(piece),
+                    content_hash=digest,
                     title=title,
+                    page_version=version,
+                    page_chunks=len(pieces),
                 )
             )
         logger.debug("parsed page", extra={"source_url": source_url, "chunks": len(chunks)})

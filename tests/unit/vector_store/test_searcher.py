@@ -675,3 +675,104 @@ async def test_campaign_question_reads_a_cross_reference_cut_at_a_chunk_end() ->
     s = CosineSimilaritySearcher(_store_with(items))  # type: ignore[arg-type]
     hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
     assert [h.chunk_id for h in hits] == ["prod", "h#0"]
+
+
+def _versioned_store(rows: list[tuple[str, str, str, dict[str, str], list[float]]]) -> object:
+    """A store whose chunks carry ``pageVersion``/``pageChunks`` as stored."""
+    store = type("S", (), {})()
+    store.scan_all = AsyncMock(  # type: ignore[attr-defined]
+        return_value=[
+            {"chunkId": cid, "sourceUrl": url, "embedding": emb}
+            for cid, url, _, _, emb in rows
+        ]
+    )
+    texts = {cid: {"text": text, "title": "", **stamp} for cid, _, text, stamp, _ in rows}
+    store.batch_get_texts = AsyncMock(  # type: ignore[attr-defined]
+        side_effect=lambda ids: {cid: texts[cid] for cid in ids if cid in texts}
+    )
+    return store
+
+
+def _two_fetches() -> tuple[list[str], list[str]]:
+    """Chunks of an ended page and of its renewal, alike past the first chunk."""
+    rest = "".join(f"{i:04d}" for i in range(250))
+    old = _crawler_chunks(("2026年1月1日～2026年1月31日 " + "旧" * 1300)[:1300] + rest)
+    new = _crawler_chunks(("2026年12月1日～2027年1月31日 " + "新" * 1300)[:1300] + rest)
+    assert len(old) == len(new) == 2
+    assert old[1] == new[1]  # the second chunk is the same in both fetches
+    return old, new
+
+
+_RENEWED = "https://www.jibunbank.co.jp/campaign/2026/renewed/"
+
+
+def _renewed_rows(
+    first: str, second: str, stamps: tuple[dict[str, str], dict[str, str]]
+) -> list[tuple[str, str, str, dict[str, str], list[float]]]:
+    return [
+        ("h#0", _RENEWED, first, stamps[0], [1.0, 0.0, 0.0]),
+        ("h#1", _RENEWED, second, stamps[1], [0.0, 1.0, 0.0]),
+    ]
+
+
+def _stamp(texts: list[str]) -> dict[str, str]:
+    """The stamp the crawler puts on each chunk of a page of ``texts``."""
+    from src.crawler.parser import ContentParser, page_version
+
+    version = page_version([ContentParser().compute_hash(t) for t in texts])
+    return {"pageVersion": version, "pageChunks": str(len(texts))}
+
+
+def test_one_fetch_needs_one_version_that_matches_the_text() -> None:
+    one = searcher_module._one_fetch
+    a, b = ["x", "y"], ["x", "z"]
+    sa, sb = _stamp(a), _stamp(b)
+    assert one([{"text": t, **sa} for t in a])
+    assert one([{"text": "x"}, {"text": "y"}])  # stored before versions: left to the join
+    assert not one([{"text": "x", **sa}, {"text": "z", **sb}])
+    assert not one([{"text": "x", **sa}, {"text": "y"}])  # one chunk restamped, one not yet
+    # One version and count, but on text of another fetch (a stamp put on
+    # chunk text an earlier run failed to replace).
+    assert not one([{"text": "x", **sb}, {"text": "y", **sb}])
+    assert not one([{"text": t, **sa, "pageChunks": "3"} for t in a])  # a chunk not yet stored
+    assert not one([{"text": t, "pageVersion": "", "pageChunks": "2"} for t in a])
+
+
+@pytest.mark.parametrize("case", ["two_versions", "count", "unstamped", "stamp_on_old_text"])
+async def test_search_does_not_judge_a_page_mixing_two_fetches(case: str) -> None:
+    # Mid-update, the ended fetch's first chunk sits beside the renewal's
+    # second. They join without a seam, so only the versions tell them apart.
+    old, new = _two_fetches()
+    so, sn = _stamp(old), _stamp(new)
+    stamps = {
+        "two_versions": (so, sn),
+        "count": ({**sn, "pageChunks": "3"}, {**sn, "pageChunks": "3"}),
+        "unstamped": ({}, sn),
+        "stamp_on_old_text": (sn, sn),
+    }[case]
+    assert searcher_module._join_page([("h#0", old[0]), ("h#1", new[1])]) is not None
+    s = CosineSimilaritySearcher(
+        _versioned_store(_renewed_rows(old[0], new[1], stamps))  # type: ignore[arg-type]
+    )
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY)
+    assert "h#0" in {h.chunk_id for h in hits}  # kept, not dropped as ended
+    assert s._page_expired == {}  # and nothing cached
+
+
+async def test_search_judges_a_page_whose_chunks_come_from_one_fetch() -> None:
+    old, new = _two_fetches()
+    one = _stamp(old)
+    s = CosineSimilaritySearcher(
+        _versioned_store(_renewed_rows(old[0], old[1], (one, one)))  # type: ignore[arg-type]
+    )
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY)
+    assert hits == []
+    assert s._page_expired == {_RENEWED: True}
+
+    renewed = _stamp(new)
+    s = CosineSimilaritySearcher(
+        _versioned_store(_renewed_rows(new[0], new[1], (renewed, renewed)))  # type: ignore[arg-type]
+    )
+    hits = await s.search([1.0, 0.0, 0.0], top_k=2, today=_TODAY, campaign_query=True)
+    assert "h#0" in {h.chunk_id for h in hits}
+    assert s._page_running == {_RENEWED: True}

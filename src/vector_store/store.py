@@ -16,7 +16,7 @@ import boto3
 import numpy as np
 from aws_lambda_powertools import Logger
 from boto3.dynamodb.types import TypeDeserializer
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from src.common.errors import DynamoAccessError
 from src.crawler.parser import ContentChunk
@@ -86,23 +86,59 @@ class VectorStore:
     async def upsert(self, chunk: ContentChunk, vector: list[float]) -> None:
         """Insert or replace ``chunk`` with its ``vector`` embedding."""
 
+        item: dict[str, Any] = {
+            "chunkId": chunk.chunk_id,
+            "sourceUrl": chunk.source_url,
+            "text": chunk.text,
+            "title": chunk.title,
+            "contentHash": chunk.content_hash,
+            "embedding": _to_decimal_list(vector),
+        }
+        if chunk.page_version:
+            item["pageVersion"] = chunk.page_version
+            item["pageChunks"] = chunk.page_chunks
+
         def _put() -> None:
             try:
-                self._table.put_item(
-                    Item={
-                        "chunkId": chunk.chunk_id,
-                        "sourceUrl": chunk.source_url,
-                        "text": chunk.text,
-                        "title": chunk.title,
-                        "contentHash": chunk.content_hash,
-                        "embedding": _to_decimal_list(vector),
-                    }
-                )
+                self._table.put_item(Item=item)
             except ClientError as exc:
                 raise DynamoAccessError(f"failed to upsert {chunk.chunk_id}") from exc
 
         await asyncio.to_thread(_put)
         logger.debug("upserted vector", extra={"chunk_id": chunk.chunk_id})
+
+    async def restamp(
+        self, chunk_id: str, content_hash: str, page_version: str, page_chunks: int
+    ) -> bool:
+        """Write a new page version onto a stored chunk whose text is unchanged.
+
+        Returns False (and writes nothing) when the chunk is not stored, or is
+        stored with other text than ``content_hash`` (an earlier Embedder run
+        failed to write the new text): the new version must not vouch for old
+        text. Reconcile later finds the chunk's version behind and resends it.
+        """
+
+        def _update() -> bool:
+            try:
+                self._table.update_item(
+                    Key={"chunkId": chunk_id},
+                    UpdateExpression="SET pageVersion = :v, pageChunks = :n",
+                    ConditionExpression="contentHash = :h",
+                    ExpressionAttributeValues={
+                        ":h": content_hash,
+                        ":v": page_version,
+                        ":n": page_chunks,
+                    },
+                )
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+                    return False
+                raise DynamoAccessError(f"failed to restamp {chunk_id}") from exc
+            except BotoCoreError as exc:  # a timeout or a dropped connection
+                raise DynamoAccessError(f"failed to restamp {chunk_id}") from exc
+            return True
+
+        return await asyncio.to_thread(_update)
 
     async def delete(self, chunk_id: str) -> None:
         """Delete the chunk identified by ``chunk_id`` (idempotent)."""
@@ -134,7 +170,9 @@ class VectorStore:
         Requests at most ``BATCH_GET_MAX_KEYS`` keys per call (DynamoDB's
         limit) and retries unprocessed keys a few times. Returns
         ``{chunkId: {"text": ..., "title": ...}}`` (title may be ""); an id
-        still unprocessed after the retries is absent from the result.
+        still unprocessed after the retries is absent from the result. A chunk
+        stored with its page version also has ``pageVersion`` and
+        ``pageChunks`` (the count, as a string).
         """
 
         if not chunk_ids:
@@ -150,7 +188,7 @@ class VectorStore:
                             {"chunkId": {"S": cid}}
                             for cid in ids[start : start + BATCH_GET_MAX_KEYS]
                         ],
-                        "ProjectionExpression": "chunkId, #t, title",
+                        "ProjectionExpression": "chunkId, #t, title, pageVersion, pageChunks",
                         "ExpressionAttributeNames": {"#t": "text"},
                     }
                 }
@@ -160,10 +198,14 @@ class VectorStore:
                     except ClientError as exc:
                         raise DynamoAccessError("failed to batch_get_texts") from exc
                     for item in response.get("Responses", {}).get(self._table_name, []):
-                        result[item["chunkId"]["S"]] = {
+                        entry = {
                             "text": item.get("text", {}).get("S", ""),
                             "title": item.get("title", {}).get("S", ""),
                         }
+                        if "pageVersion" in item:
+                            entry["pageVersion"] = item["pageVersion"].get("S", "")
+                            entry["pageChunks"] = item.get("pageChunks", {}).get("N", "")
+                        result[item["chunkId"]["S"]] = entry
                     request = response.get("UnprocessedKeys") or {}
                     if not request:
                         break

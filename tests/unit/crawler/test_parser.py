@@ -206,3 +206,20 @@ def test_link_texts_reads_the_text_or_the_image_alt() -> None:
         ("https://help.jibunbank.co.jp/faq_detail.html?id=1", "こちら"),
         ("https://help.jibunbank.co.jp/b.html", "バナー"),
     ]
+
+
+def test_every_chunk_of_a_page_carries_its_version_and_count() -> None:
+    from src.crawler.parser import page_version
+
+    parser = ContentParser(max_chars=100, overlap_chars=20)
+    html = "<html><body><p>" + "あ" * 250 + "</p></body></html>"
+    chunks = parser.parse(html, "https://x/campaign/")
+    assert len(chunks) > 1
+    assert {c.page_chunks for c in chunks} == {len(chunks)}
+    assert {c.page_version for c in chunks} == {
+        page_version([c.content_hash for c in chunks])
+    }
+    # Any change to the page gives every chunk a new version.
+    changed = parser.parse(html.replace("あ", "い", 1), "https://x/campaign/")
+    assert changed[-1].text == chunks[-1].text
+    assert changed[-1].page_version != chunks[-1].page_version
