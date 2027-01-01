@@ -137,3 +137,20 @@ async def test_a_chunk_left_with_another_page_version_is_sent_again() -> None:
         "h3#0": "https://a/3/",
         "h4#0": "https://a/4/",
     }
+
+
+async def test_stale_versions_are_capped_and_do_not_stop_the_repair(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from src.crawler import reconcile
+
+    monkeypatch.setattr(reconcile, "MAX_STALE_PER_RUN", 3)
+    rows = [{**r, "pageVersion": "v2"} for r in _diff(100)]
+    # 20% of the chunks kept the old version (a lost batch of restamps), and
+    # one is absent: the absent one is still repaired.
+    vector = [
+        {"chunkId": r["chunkId"], "pageVersion": "v1" if i < 20 else "v2"}
+        for i, r in enumerate(rows) if i != 50
+    ]
+    found = await find_unindexed(_table([rows]), _table([vector]))
+    assert found is not None
+    assert "h50#0" in found
+    assert len(found) == 1 + 3

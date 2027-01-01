@@ -194,8 +194,10 @@ async def test_restamp_writes_the_version_without_embedding(aws_env) -> None:  #
                 "upsert": [],
                 "delete": [],
                 "restamp": [
-                    {"chunkId": "a#0", "pageVersion": "v2", "pageChunks": 2},
-                    {"chunkId": "gone#0", "pageVersion": "v2", "pageChunks": 2},
+                    {"chunkId": "a#0", "contentHash": "h1", "pageVersion": "v2",
+                     "pageChunks": 2},
+                    {"chunkId": "gone#0", "contentHash": "h9", "pageVersion": "v2",
+                     "pageChunks": 2},
                 ],
             },
             None,

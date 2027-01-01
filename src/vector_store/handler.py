@@ -77,13 +77,6 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         vectors[chunk.chunk_id] = np.asarray(vector, dtype=np.float32)
         upserted += 1
 
-    restamped = 0
-    for entry in restamps:
-        if await vector_store.restamp(
-            str(entry["chunkId"]), str(entry["pageVersion"]), int(entry["pageChunks"])
-        ):
-            restamped += 1
-
     for chunk_id in deletes:
         await vector_store.delete(chunk_id)
 
@@ -97,6 +90,18 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
             await VectorCacheS3Store(bucket=bucket).patch(cache_upserts, deletes)
         except S3AccessError as exc:
             logger.warning("vector cache patch failed", extra={"error": str(exc)})
+
+    # Restamps go last: one that fails must not keep the chunks embedded above
+    # out of the vector cache (a retry of the event redoes every step).
+    restamped = 0
+    for entry in restamps:
+        if await vector_store.restamp(
+            str(entry["chunkId"]),
+            str(entry.get("contentHash", "")),
+            str(entry["pageVersion"]),
+            int(entry["pageChunks"]),
+        ):
+            restamped += 1
 
     summary = {"upserted": upserted, "deleted": len(deletes), "restamped": restamped}
     logger.info("embedder finished", extra=summary)

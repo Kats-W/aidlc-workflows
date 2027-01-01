@@ -107,11 +107,15 @@ class VectorStore:
         await asyncio.to_thread(_put)
         logger.debug("upserted vector", extra={"chunk_id": chunk.chunk_id})
 
-    async def restamp(self, chunk_id: str, page_version: str, page_chunks: int) -> bool:
+    async def restamp(
+        self, chunk_id: str, content_hash: str, page_version: str, page_chunks: int
+    ) -> bool:
         """Write a new page version onto a stored chunk whose text is unchanged.
 
-        Returns False (and writes nothing) when the chunk is not stored: no
-        empty row is made for it.
+        Returns False (and writes nothing) when the chunk is not stored, or is
+        stored with other text than ``content_hash`` (an earlier Embedder run
+        failed to write the new text): the new version must not vouch for old
+        text. Reconcile later finds the chunk's version behind and resends it.
         """
 
         def _update() -> bool:
@@ -119,8 +123,12 @@ class VectorStore:
                 self._table.update_item(
                     Key={"chunkId": chunk_id},
                     UpdateExpression="SET pageVersion = :v, pageChunks = :n",
-                    ConditionExpression="attribute_exists(chunkId)",
-                    ExpressionAttributeValues={":v": page_version, ":n": page_chunks},
+                    ConditionExpression="contentHash = :h",
+                    ExpressionAttributeValues={
+                        ":h": content_hash,
+                        ":v": page_version,
+                        ":n": page_chunks,
+                    },
                 )
             except ClientError as exc:
                 if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":

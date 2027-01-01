@@ -115,6 +115,8 @@ _VANISHED_MAX_RATIO: float = 0.2
 _EMBEDDER_DELETE_BATCH_SIZE = 2000
 # A restamp entry (id, page version, chunk count) is about 160 bytes.
 _EMBEDDER_RESTAMP_BATCH_SIZE = 1000
+# Serialized payload bound, with room under the 1 MB asynchronous invoke limit.
+_EMBEDDER_PAYLOAD_MAX_BYTES = 900_000
 # FAQ articles are read by id, from 1 to this many past the highest id stored,
 # so articles published since the last run are read too.
 _FAQ_SWEEP_HOST = "help.jibunbank.co.jp"
@@ -508,31 +510,18 @@ def _invoke_embedder(result: DiffResult) -> None:
         for c in (*result.added, *result.changed)
     ]
     restamp_items = [
-        {"chunkId": c.chunk_id, "pageVersion": c.page_version, "pageChunks": c.page_chunks}
+        {
+            "chunkId": c.chunk_id,
+            "contentHash": c.content_hash,
+            "pageVersion": c.page_version,
+            "pageChunks": c.page_chunks,
+        }
         for c in result.restamped
     ]
     deletes = list(result.deleted)
     client = boto3.client("lambda")
 
-    # Upserts go 50 to a batch, deletes 2,000 and restamps 1,000, side by side.
-    batch_count = max(
-        -(-len(upsert_items) // _EMBEDDER_BATCH_SIZE),
-        -(-len(deletes) // _EMBEDDER_DELETE_BATCH_SIZE),
-        -(-len(restamp_items) // _EMBEDDER_RESTAMP_BATCH_SIZE),
-        1,
-    )
-    for i in range(batch_count):
-        batch_start = i * _EMBEDDER_BATCH_SIZE
-        upsert_batch = upsert_items[batch_start : batch_start + _EMBEDDER_BATCH_SIZE]
-        delete_start = i * _EMBEDDER_DELETE_BATCH_SIZE
-        delete_batch = deletes[delete_start : delete_start + _EMBEDDER_DELETE_BATCH_SIZE]
-        restamp_start = i * _EMBEDDER_RESTAMP_BATCH_SIZE
-        restamp_batch = restamp_items[
-            restamp_start : restamp_start + _EMBEDDER_RESTAMP_BATCH_SIZE
-        ]
-        payload: dict[str, Any] = {"upsert": upsert_batch, "delete": delete_batch}
-        if restamp_batch:
-            payload["restamp"] = restamp_batch
+    for payload in _embedder_payloads(upsert_items, deletes, restamp_items):
         client.invoke(
             FunctionName=function_name,
             InvocationType="Event",  # asynchronous
@@ -541,12 +530,50 @@ def _invoke_embedder(result: DiffResult) -> None:
         logger.info(
             "embedder batch invoked",
             extra={
-                "batch_start": batch_start,
-                "upsert_count": len(upsert_batch),
-                "delete_count": len(delete_batch),
-                "restamp_count": len(restamp_batch),
+                "upsert_count": len(payload["upsert"]),
+                "delete_count": len(payload["delete"]),
+                "restamp_count": len(payload.get("restamp", [])),
             },
         )
+
+
+def _embedder_payloads(
+    upserts: list[dict[str, Any]], deletes: list[str], restamps: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """Split the diff into Embedder payloads, in order, each under the size limit.
+
+    A payload holds at most 50 upserts, 2,000 deletes and 1,000 restamps, and
+    at most :data:`_EMBEDDER_PAYLOAD_MAX_BYTES` once serialized: 50 chunks of
+    Japanese text can alone come close to the 1 MB limit.
+    """
+    kinds: list[tuple[str, list[Any], int]] = [
+        ("upsert", upserts, _EMBEDDER_BATCH_SIZE),
+        ("delete", deletes, _EMBEDDER_DELETE_BATCH_SIZE),
+        ("restamp", restamps, _EMBEDDER_RESTAMP_BATCH_SIZE),
+    ]
+    sizes = {
+        name: [len(json.dumps(item).encode("utf-8")) + 2 for item in items]
+        for name, items, _ in kinds
+    }
+    taken = dict.fromkeys(sizes, 0)
+    payloads: list[dict[str, Any]] = []
+    while not payloads or any(taken[name] < len(items) for name, items, _ in kinds):
+        payload: dict[str, Any] = {"upsert": [], "delete": []}
+        empty = used = len(json.dumps(payload)) + len(', "restamp": []')
+        for name, items, cap in kinds:
+            part: list[Any] = []
+            while taken[name] < len(items) and len(part) < cap:
+                size = sizes[name][taken[name]]
+                # The first item of a payload always goes, so each one holds some.
+                if used + size > _EMBEDDER_PAYLOAD_MAX_BYTES and used > empty:
+                    break
+                part.append(items[taken[name]])
+                used += size
+                taken[name] += 1
+            if part or name != "restamp":
+                payload[name] = part
+        payloads.append(payload)
+    return payloads
 
 
 async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:

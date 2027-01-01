@@ -9,6 +9,7 @@ risk on cache load.
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import os
@@ -22,6 +23,7 @@ import numpy as np
 from aws_lambda_powertools import Logger
 
 from src.common.errors import SearchError
+from src.crawler.parser import page_version
 from src.vector_store.store import VectorStore
 from src.vector_store.time_bound import (
     has_expired,
@@ -108,21 +110,28 @@ def _chunk_order(chunk_id: str) -> int:
 
 
 def _one_fetch(entries: list[dict[str, str]]) -> bool:
-    """Tell whether a page's stored chunks all come from one fetch of it.
+    """Tell whether a page's stored chunks, in order, all come from one fetch of it.
 
-    The crawler stamps every chunk of a fetch with the page's version and
-    chunk count. While a crawl's update is being written, a page can hold
-    chunks of two fetches, which may still join up seamlessly; read as one
-    page, the mix could state a period the page never had. So the chunks must
-    carry one version and be as many as that fetch cut. Chunks stored before
-    versions existed carry none: they are left to :func:`_join_page` alone.
+    The crawler stamps every chunk of a fetch with the page's version (the
+    hash of its chunks' hashes) and chunk count. While a crawl's update is
+    being written, a page can hold chunks of two fetches, which may still join
+    up seamlessly; read as one page, the mix could state a period the page
+    never had. So the chunks must carry one version, be as many as that fetch
+    cut, and hash to that version: a stamp put on text it does not match is
+    caught too. Chunks stored before versions existed carry none: they are
+    left to :func:`_join_page` alone.
     """
     versions = {entry.get("pageVersion") for entry in entries}
     if versions == {None}:
         return True
     if len(versions) != 1 or not next(iter(versions)):
         return False
-    return all(entry.get("pageChunks") == str(len(entries)) for entry in entries)
+    if not all(entry.get("pageChunks") == str(len(entries)) for entry in entries):
+        return False
+    hashes = [
+        hashlib.sha256(entry.get("text", "").encode("utf-8")).hexdigest() for entry in entries
+    ]
+    return page_version(hashes) == next(iter(versions))
 
 
 def _join_page(chunks: list[tuple[str, str]]) -> str | None:

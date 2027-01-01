@@ -1161,4 +1161,31 @@ def test_invoke_embedder_sends_page_versions_and_restamps(monkeypatch) -> None: 
     assert payloads[0]["upsert"][0]["pageChunks"] == 2
     assert [len(p["restamp"]) for p in payloads] == [_EMBEDDER_RESTAMP_BATCH_SIZE, 1]
     assert payloads[1]["restamp"][0] == {"chunkId": f"q{_EMBEDDER_RESTAMP_BATCH_SIZE}#0",
-                                         "pageVersion": "v2", "pageChunks": 2}
+                                         "contentHash": "h", "pageVersion": "v2",
+                                         "pageChunks": 2}
+
+
+def test_embedder_payloads_stay_under_the_size_limit() -> None:
+    from src.crawler.handler import _EMBEDDER_PAYLOAD_MAX_BYTES, _embedder_payloads
+
+    # 50 chunks of 1,500 Japanese characters, with long titles, come close to
+    # 1 MB alone; with 1,000 restamps beside them they went over.
+    upserts = [
+        {"chunkId": f"p{i}#0", "sourceUrl": "https://x/", "index": 0, "text": "あ" * 1500,
+         "contentHash": "h" * 64, "title": "い" * 1500, "pageVersion": "v" * 64, "pageChunks": 1}
+        for i in range(120)
+    ]
+    restamps = [
+        {"chunkId": f"q{i}#0", "contentHash": "h" * 64, "pageVersion": "v" * 64, "pageChunks": 2}
+        for i in range(1500)
+    ]
+    deletes = [f"d{i}#0" for i in range(2500)]
+    payloads = _embedder_payloads(upserts, deletes, restamps)
+    assert all(
+        len(json.dumps(p).encode("utf-8")) <= _EMBEDDER_PAYLOAD_MAX_BYTES for p in payloads
+    )
+    assert [u for p in payloads for u in p["upsert"]] == upserts
+    assert [d for p in payloads for d in p["delete"]] == deletes
+    assert [r for p in payloads for r in p.get("restamp", [])] == restamps
+    assert all(len(p["upsert"]) <= 50 for p in payloads)
+    assert _embedder_payloads([], [], []) == [{"upsert": [], "delete": []}]

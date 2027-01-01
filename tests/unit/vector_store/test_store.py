@@ -197,13 +197,16 @@ async def test_page_version_is_stored_read_and_restamped(vector_table) -> None: 
     assert texts["p#0"] == {"text": "t", "title": "", "pageVersion": "v1", "pageChunks": "2"}
     assert texts["old#0"] == {"text": "text-old#0", "title": ""}
 
-    assert await store.restamp("p#0", "v2", 3)
+    assert await store.restamp("p#0", "h", "v2", 3)
     item = vector_table.get_item(Key={"chunkId": "p#0"})["Item"]
     assert (item["pageVersion"], item["pageChunks"], item["text"]) == ("v2", 3, "t")
     assert item["embedding"] == [Decimal("0.1"), Decimal("0.2")]
+    # Stored with other text than the new fetch's: the version is not written.
+    assert not await store.restamp("p#0", "other", "v3", 3)
+    assert vector_table.get_item(Key={"chunkId": "p#0"})["Item"]["pageVersion"] == "v2"
 
 
 async def test_restamp_makes_no_row_for_a_chunk_not_stored(vector_table) -> None:  # type: ignore[no-untyped-def]
     store = VectorStore(table=vector_table)
-    assert not await store.restamp("missing#0", "v1", 1)
+    assert not await store.restamp("missing#0", "h", "v1", 1)
     assert "Item" not in vector_table.get_item(Key={"chunkId": "missing#0"})
