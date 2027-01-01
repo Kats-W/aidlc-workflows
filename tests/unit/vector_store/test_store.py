@@ -210,3 +210,20 @@ async def test_restamp_makes_no_row_for_a_chunk_not_stored(vector_table) -> None
     store = VectorStore(table=vector_table)
     assert not await store.restamp("missing#0", "h", "v1", 1)
     assert "Item" not in vector_table.get_item(Key={"chunkId": "missing#0"})
+
+
+async def test_a_restamp_timeout_is_a_dynamo_access_error(vector_table) -> None:  # type: ignore[no-untyped-def]
+    from unittest.mock import patch
+
+    from botocore.exceptions import ReadTimeoutError
+
+    from src.common.errors import DynamoAccessError
+
+    store = VectorStore(table=vector_table)
+    with (
+        patch.object(
+            vector_table, "update_item", side_effect=ReadTimeoutError(endpoint_url="x")
+        ),
+        pytest.raises(DynamoAccessError),
+    ):
+        await store.restamp("p#0", "h", "v", 1)

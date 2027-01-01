@@ -77,7 +77,13 @@ from src.common.errors import (
 from src.crawler.differ import DifferEngine, DiffResult
 from src.crawler.faq_links import FaqLinkLog, FaqLinkLogStore, send_report
 from src.crawler.parser import ContentChunk, ContentParser
-from src.crawler.reconcile import find_unindexed, forget, mark_unindexed, stored_pages
+from src.crawler.reconcile import (
+    MAX_STALE_PER_RUN,
+    find_unindexed,
+    forget,
+    mark_unindexed,
+    stored_pages,
+)
 from src.crawler.robots import USER_AGENT, RobotsTxtGuard
 from src.crawler.s3_store import S3ContentStore
 from src.crawler.scope import drop_reason, judged_on_fetch, skip_reason
@@ -296,6 +302,13 @@ async def _unindexed_page_urls(diff_table: Any, allowed_hosts: set[str]) -> list
             and _normalize_url(url) == url
             and skip_reason(url) is None
         }
+        # A stale chunk is resent to be embedded again, so a large backlog
+        # drains over runs; picked at random, so chunks whose page keeps
+        # failing to load do not hold the places of the others.
+        stale_resend = [cid for cid in resend if cid in stale]
+        if len(stale_resend) > MAX_STALE_PER_RUN:
+            kept = set(random.sample(stale_resend, MAX_STALE_PER_RUN))
+            resend = {cid: url for cid, url in resend.items() if cid not in stale or cid in kept}
         # A stale chunk is still stored: its row is kept, so that the crawl
         # can send its delete once the page no longer yields it.
         unreachable = sorted(missing.keys() - resend.keys() - stale)

@@ -1212,3 +1212,35 @@ async def test_a_stale_chunk_on_an_unreachable_url_is_not_forgotten(monkeypatch)
     ):
         await h._unindexed_page_urls(MagicMock(), {"www.jibunbank.co.jp"})
     forget.assert_awaited_once_with(ANY, ["gone#0"])
+
+
+async def test_at_most_max_stale_per_run_stale_chunks_are_resent(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from unittest.mock import AsyncMock
+
+    from src.crawler import handler as h
+
+    monkeypatch.setenv("VECTOR_STORE_TABLE_NAME", "v")
+    monkeypatch.setattr(h, "MAX_STALE_PER_RUN", 3)
+    base = "https://www.jibunbank.co.jp"
+    found = {f"s{i}#0": f"{base}/s{i}/" for i in range(10)}
+    found["gone#0"] = f"{base}/gone/"
+    found["off#0"] = "http://www.jibunbank.co.jp/off/"  # stale, but no crawl reads it
+
+    async def find(diff: object, vector: object, stale: set[str]) -> dict[str, str]:
+        stale.update(cid for cid in found if cid != "gone#0")
+        return found
+
+    mark, forget = AsyncMock(), AsyncMock()
+    with (
+        patch.object(h.boto3, "resource"),
+        patch.object(h, "find_unindexed", find),
+        patch.object(h, "mark_unindexed", mark),
+        patch.object(h, "forget", forget),
+    ):
+        await h._unindexed_page_urls(MagicMock(), {"www.jibunbank.co.jp"})
+    assert mark.await_args is not None
+    marked = mark.await_args.args[1]
+    assert "gone#0" in marked  # absent chunks are not capped
+    assert len([cid for cid in marked if cid.startswith("s")]) == 3
+    assert "off#0" not in marked  # the places go to chunks a crawl can read
+    forget.assert_awaited_once_with(ANY, [])

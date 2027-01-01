@@ -16,7 +16,7 @@ import boto3
 import numpy as np
 from aws_lambda_powertools import Logger
 from boto3.dynamodb.types import TypeDeserializer
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
 from src.common.errors import DynamoAccessError
 from src.crawler.parser import ContentChunk
@@ -133,6 +133,8 @@ class VectorStore:
             except ClientError as exc:
                 if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
                     return False
+                raise DynamoAccessError(f"failed to restamp {chunk_id}") from exc
+            except BotoCoreError as exc:  # a timeout or a dropped connection
                 raise DynamoAccessError(f"failed to restamp {chunk_id}") from exc
             return True
 

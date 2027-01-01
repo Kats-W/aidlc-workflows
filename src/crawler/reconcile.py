@@ -68,18 +68,17 @@ async def find_unindexed(
     """Return ``{chunkId: sourceUrl}`` for ContentDiff chunks the VectorStore lacks.
 
     A chunk it lacks is absent from it, or stored there with another page
-    version than its ContentDiff row records. Of the latter, at most
-    :data:`MAX_STALE_PER_RUN` are returned a run, and they do not count toward
-    :data:`MAX_MISSING_RATIO`: a lost batch of version writes (up to 1,000
-    chunks) must not stop the repair of chunks that are absent.
+    version than its ContentDiff row records (a stale one). Stale chunks do
+    not count toward :data:`MAX_MISSING_RATIO`: a lost batch of version writes
+    (up to 1,000 chunks) must not stop the repair of absent ones. Past that
+    ratio, only the stale ones are returned: they were seen stored.
 
-    Returns ``None`` (and logs why) when the result looks implausible: an
-    empty VectorStore, or more than :data:`MAX_MISSING_RATIO` of ContentDiff
-    absent. Raises :class:`DynamoAccessError` if a scan fails.
+    Returns ``None`` (and logs why) when the VectorStore scan returned nothing.
+    Raises :class:`DynamoAccessError` if a scan fails.
 
-    The ids returned that the VectorStore does hold (the stale ones) are added
-    to ``stale_ids``: their rows must not be forgotten, or the VectorStore
-    chunk would be left with no row to delete it by.
+    The stale ids are added to ``stale_ids``: their rows must not be
+    forgotten, or the VectorStore chunk would be left with no row to delete
+    it by. The caller resends at most :data:`MAX_STALE_PER_RUN` of them.
     """
     diff_parts = [
         asyncio.to_thread(_scan, diff_table, "chunkId, sourceUrl, contentHash, pageVersion", i)
@@ -126,15 +125,13 @@ async def find_unindexed(
     if diff_items and not indexed:
         logger.error("reconcile: VectorStore scan returned nothing — skipped", extra=stats)
         return None
-    if diff_items and len(missing) > MAX_MISSING_RATIO * len(diff_items):
-        logger.error("reconcile: too many chunks missing — skipped", extra=stats)
-        return None
-    logger.info("reconcile: compared ContentDiff with VectorStore", extra=stats)
-    # Resent chunks are embedded again, so a large backlog drains over runs.
-    resent_stale = dict(sorted(stale.items())[:MAX_STALE_PER_RUN])
     if stale_ids is not None:
-        stale_ids.update(resent_stale)
-    return missing | resent_stale
+        stale_ids.update(stale)
+    if diff_items and len(missing) > MAX_MISSING_RATIO * len(diff_items):
+        logger.error("reconcile: too many chunks missing — only stale ones kept", extra=stats)
+        return stale
+    logger.info("reconcile: compared ContentDiff with VectorStore", extra=stats)
+    return missing | stale
 
 
 async def mark_unindexed(diff_table: Any, rows: dict[str, str]) -> None:
