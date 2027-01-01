@@ -62,7 +62,9 @@ def _scan(table: Any, projection: str, segment: int = 0) -> list[dict[str, Any]]
         raise DynamoAccessError("failed to scan table for reconcile") from exc
 
 
-async def find_unindexed(diff_table: Any, vector_table: Any) -> dict[str, str] | None:
+async def find_unindexed(
+    diff_table: Any, vector_table: Any, stale_ids: set[str] | None = None
+) -> dict[str, str] | None:
     """Return ``{chunkId: sourceUrl}`` for ContentDiff chunks the VectorStore lacks.
 
     A chunk it lacks is absent from it, or stored there with another page
@@ -74,6 +76,10 @@ async def find_unindexed(diff_table: Any, vector_table: Any) -> dict[str, str] |
     Returns ``None`` (and logs why) when the result looks implausible: an
     empty VectorStore, or more than :data:`MAX_MISSING_RATIO` of ContentDiff
     absent. Raises :class:`DynamoAccessError` if a scan fails.
+
+    The ids returned that the VectorStore does hold (the stale ones) are added
+    to ``stale_ids``: their rows must not be forgotten, or the VectorStore
+    chunk would be left with no row to delete it by.
     """
     diff_parts = [
         asyncio.to_thread(_scan, diff_table, "chunkId, sourceUrl, contentHash, pageVersion", i)
@@ -87,12 +93,16 @@ async def find_unindexed(diff_table: Any, vector_table: Any) -> dict[str, str] |
     vector_items = [item for part in parts[_SEGMENTS:] for item in part]
     indexed = {item["chunkId"]: item.get("pageVersion", "") for item in vector_items}
     # A row with no version predates page versions: only presence is compared.
+    # A row marked by an earlier run whose chunk is stored was stale then (it
+    # lost its version when marked): it stays to be resent until it is read.
     stale = {
         item["chunkId"]: item.get("sourceUrl", "")
         for item in diff_items
         if item["chunkId"] in indexed
-        and item.get("pageVersion")
-        and indexed[item["chunkId"]] != item["pageVersion"]
+        and (
+            item.get("contentHash") == UNINDEXED
+            or (item.get("pageVersion") and indexed[item["chunkId"]] != item["pageVersion"])
+        )
     }
     missing = {
         item["chunkId"]: item.get("sourceUrl", "")
@@ -121,7 +131,10 @@ async def find_unindexed(diff_table: Any, vector_table: Any) -> dict[str, str] |
         return None
     logger.info("reconcile: compared ContentDiff with VectorStore", extra=stats)
     # Resent chunks are embedded again, so a large backlog drains over runs.
-    return missing | dict(sorted(stale.items())[:MAX_STALE_PER_RUN])
+    resent_stale = dict(sorted(stale.items())[:MAX_STALE_PER_RUN])
+    if stale_ids is not None:
+        stale_ids.update(resent_stale)
+    return missing | resent_stale
 
 
 async def mark_unindexed(diff_table: Any, rows: dict[str, str]) -> None:

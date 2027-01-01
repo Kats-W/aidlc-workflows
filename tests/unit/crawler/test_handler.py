@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import deque
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import pytest
 from botocore.exceptions import ClientError
@@ -1189,3 +1189,26 @@ def test_embedder_payloads_stay_under_the_size_limit() -> None:
     assert [r for p in payloads for r in p.get("restamp", [])] == restamps
     assert all(len(p["upsert"]) <= 50 for p in payloads)
     assert _embedder_payloads([], [], []) == [{"upsert": [], "delete": []}]
+
+
+async def test_a_stale_chunk_on_an_unreachable_url_is_not_forgotten(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from unittest.mock import AsyncMock
+
+    from src.crawler import handler as h
+
+    monkeypatch.setenv("VECTOR_STORE_TABLE_NAME", "v")
+    missing = {"gone#0": "http://www.jibunbank.co.jp/a/", "stale#0": "http://www.jibunbank.co.jp/b/"}
+
+    async def find(diff: object, vector: object, stale: set[str]) -> dict[str, str]:
+        stale.add("stale#0")  # still in the VectorStore
+        return missing
+
+    forget = AsyncMock()
+    with (
+        patch.object(h.boto3, "resource"),
+        patch.object(h, "find_unindexed", find),
+        patch.object(h, "mark_unindexed", AsyncMock()),
+        patch.object(h, "forget", forget),
+    ):
+        await h._unindexed_page_urls(MagicMock(), {"www.jibunbank.co.jp"})
+    forget.assert_awaited_once_with(ANY, ["gone#0"])

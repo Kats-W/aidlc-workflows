@@ -21,7 +21,7 @@ import numpy as np
 from aws_lambda_powertools import Logger
 
 from src.common.bedrock_client import BedrockClient
-from src.common.errors import S3AccessError
+from src.common.errors import DynamoAccessError, S3AccessError
 from src.crawler.parser import ContentChunk
 from src.crawler.s3_store import S3ContentStore
 from src.vector_store.store import VectorStore
@@ -91,17 +91,23 @@ async def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
         except S3AccessError as exc:
             logger.warning("vector cache patch failed", extra={"error": str(exc)})
 
-    # Restamps go last: one that fails must not keep the chunks embedded above
-    # out of the vector cache (a retry of the event redoes every step).
+    # Restamps go last, and one that fails is only logged: a failure must not
+    # keep the chunks embedded above out of the vector cache, nor have the
+    # whole event retried. Reconcile resends a chunk left with an old version.
     restamped = 0
     for entry in restamps:
-        if await vector_store.restamp(
-            str(entry["chunkId"]),
-            str(entry.get("contentHash", "")),
-            str(entry["pageVersion"]),
-            int(entry["pageChunks"]),
-        ):
-            restamped += 1
+        try:
+            if await vector_store.restamp(
+                str(entry["chunkId"]),
+                str(entry.get("contentHash", "")),
+                str(entry["pageVersion"]),
+                int(entry["pageChunks"]),
+            ):
+                restamped += 1
+        except DynamoAccessError as exc:
+            logger.warning(
+                "restamp failed", extra={"chunk_id": entry.get("chunkId"), "error": str(exc)}
+            )
 
     summary = {"upserted": upserted, "deleted": len(deletes), "restamped": restamped}
     logger.info("embedder finished", extra=summary)

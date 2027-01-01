@@ -154,3 +154,16 @@ async def test_stale_versions_are_capped_and_do_not_stop_the_repair(monkeypatch)
     assert found is not None
     assert "h50#0" in found
     assert len(found) == 1 + 3
+
+
+async def test_a_marked_chunk_still_stored_stays_to_be_resent() -> None:
+    # Marked stale last run (which dropped its version), then its page failed
+    # to load: it is sent again, and reported as stored.
+    rows = _diff(40)
+    rows[2] = {**rows[2], "contentHash": UNINDEXED}
+    vector = [{"chunkId": r["chunkId"], "pageVersion": "v1"} for r in rows]
+    stale: set[str] = set()
+    assert await find_unindexed(_table([rows]), _table([vector]), stale) == {
+        "h2#0": "https://a/2/"
+    }
+    assert stale == {"h2#0"}

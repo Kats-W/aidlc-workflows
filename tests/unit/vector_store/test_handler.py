@@ -208,3 +208,23 @@ async def test_restamp_writes_the_version_without_embedding(aws_env) -> None:  #
     item = table.get_item(Key={"chunkId": "a#0"})["Item"]
     assert (item["pageVersion"], item["pageChunks"], item["text"]) == ("v2", 2, "alpha")
     assert "Item" not in table.get_item(Key={"chunkId": "gone#0"})
+
+
+async def test_a_failed_restamp_is_logged_and_the_event_not_retried(aws_env) -> None:  # type: ignore[no-untyped-def]
+    from src.common.errors import DynamoAccessError
+
+    s3 = aws_env
+    bedrock = _fake_bedrock()
+    upsert = {"chunkId": "a#0", "sourceUrl": "https://x/faq", "text": "alpha", "contentHash": "h1"}
+    with (
+        patch.object(h, "BedrockClient", return_value=bedrock),
+        patch.object(h.VectorStore, "restamp", AsyncMock(side_effect=DynamoAccessError("x"))),
+    ):
+        result = await h.handler(
+            {"upsert": [upsert], "delete": [],
+             "restamp": [{"chunkId": "b#0", "contentHash": "h", "pageVersion": "v",
+                          "pageChunks": 1}]},
+            None,
+        )
+    assert result == {"upserted": 1, "deleted": 0, "restamped": 0}
+    assert [m["chunkId"] for m in _read_cache_meta(s3, BUCKET)] == ["a#0"]

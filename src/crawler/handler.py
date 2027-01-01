@@ -285,7 +285,8 @@ async def _unindexed_page_urls(diff_table: Any, allowed_hosts: set[str]) -> list
     """
     try:
         vector_table = boto3.resource("dynamodb").Table(os.environ["VECTOR_STORE_TABLE_NAME"])
-        missing = await find_unindexed(diff_table, vector_table)
+        stale: set[str] = set()
+        missing = await find_unindexed(diff_table, vector_table, stale)
         if not missing:
             return []
         resend = {
@@ -295,7 +296,9 @@ async def _unindexed_page_urls(diff_table: Any, allowed_hosts: set[str]) -> list
             and _normalize_url(url) == url
             and skip_reason(url) is None
         }
-        unreachable = sorted(missing.keys() - resend.keys())
+        # A stale chunk is still stored: its row is kept, so that the crawl
+        # can send its delete once the page no longer yields it.
+        unreachable = sorted(missing.keys() - resend.keys() - stale)
         await mark_unindexed(diff_table, resend)
     except Exception:
         logger.exception("reconcile failed; skipped this run")
