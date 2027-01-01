@@ -1244,3 +1244,21 @@ async def test_at_most_max_stale_per_run_stale_chunks_are_resent(monkeypatch) ->
     assert len([cid for cid in marked if cid.startswith("s")]) == 3
     assert "off#0" not in marked  # the places go to chunks a crawl can read
     forget.assert_awaited_once_with(ANY, [])
+
+
+def test_cap_stale_picks_whole_pages() -> None:
+    from src.crawler import handler as h
+
+    base = "https://www.jibunbank.co.jp"
+    resend = {f"p{p}#{c}": f"{base}/p{p}/" for p in range(40) for c in range(20)}
+    resend["gone#0"] = f"{base}/gone/"
+    stale = set(resend) - {"gone#0"}
+    for _ in range(20):
+        kept = h._cap_stale(resend, stale)
+        assert "gone#0" in kept
+        per_page: dict[str, int] = {}
+        for cid, url in kept.items():
+            if cid in stale:
+                per_page[url] = per_page.get(url, 0) + 1
+        assert set(per_page.values()) == {20}  # no page is resent in part
+        assert sum(per_page.values()) == h.MAX_STALE_PER_RUN

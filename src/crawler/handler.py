@@ -280,6 +280,28 @@ def _host_of(url: str) -> str | None:
         return None
 
 
+def _cap_stale(resend: dict[str, str], stale: set[str]) -> dict[str, str]:
+    """Keep the stale chunks of pages picked at random, up to ``MAX_STALE_PER_RUN``.
+
+    A stale chunk is resent to be embedded again, so a large backlog drains
+    over runs. Whole pages are picked, as a page is judged only once all its
+    chunks carry one version; at random, so pages that keep failing to load
+    do not hold the places of the others. Absent chunks are all kept.
+    """
+    pages: dict[str, list[str]] = {}
+    for cid, url in resend.items():
+        if cid in stale:
+            pages.setdefault(url, []).append(cid)
+    if sum(len(ids) for ids in pages.values()) <= MAX_STALE_PER_RUN:
+        return resend
+    kept: set[str] = set()
+    for url in random.sample(sorted(pages), len(pages)):
+        if kept and len(kept) + len(pages[url]) > MAX_STALE_PER_RUN:
+            continue
+        kept.update(pages[url])
+    return {cid: url for cid, url in resend.items() if cid not in stale or cid in kept}
+
+
 async def _unindexed_page_urls(diff_table: Any, allowed_hosts: set[str]) -> list[str]:
     """Mark ContentDiff chunks the VectorStore lacks to be sent again; return their pages.
 
@@ -302,13 +324,7 @@ async def _unindexed_page_urls(diff_table: Any, allowed_hosts: set[str]) -> list
             and _normalize_url(url) == url
             and skip_reason(url) is None
         }
-        # A stale chunk is resent to be embedded again, so a large backlog
-        # drains over runs; picked at random, so chunks whose page keeps
-        # failing to load do not hold the places of the others.
-        stale_resend = [cid for cid in resend if cid in stale]
-        if len(stale_resend) > MAX_STALE_PER_RUN:
-            kept = set(random.sample(stale_resend, MAX_STALE_PER_RUN))
-            resend = {cid: url for cid, url in resend.items() if cid not in stale or cid in kept}
+        resend = _cap_stale(resend, stale)
         # A stale chunk is still stored: its row is kept, so that the crawl
         # can send its delete once the page no longer yields it.
         unreachable = sorted(missing.keys() - resend.keys() - stale)
